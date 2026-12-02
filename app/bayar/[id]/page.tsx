@@ -1,13 +1,14 @@
 'use client'
-import { useEffect, useState } from 'react'
+
+import { Suspense, useEffect, useState, useCallback } from 'react'
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 
-export default function BayarDP() {
+function BayarDPContent() {
   const params = useParams()
-  const bookingId = params.id as string
+  const bookingId = params?.id as string
   const router = useRouter()
-  
+
   const [booking, setBooking] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
@@ -16,12 +17,17 @@ export default function BayarDP() {
   const formatCurrency = (amount: number, currency: string = 'IDR') => {
     return new Intl.NumberFormat('id-ID', {
       style: 'currency',
-      currency: currency,
+      currency: currency || 'IDR',
       minimumFractionDigits: 0
-    }).format(amount)
+    }).format(amount || 0)
   }
 
-  const fetchBooking = async () => {
+  const fetchBooking = useCallback(async () => {
+    if (!bookingId) {
+      setLoading(false)
+      return
+    }
+
     const { data } = await supabase
       .from('bookings')
       .select(`
@@ -31,23 +37,23 @@ export default function BayarDP() {
       `)
       .eq('id', bookingId)
       .single()
-    
+
     if (data) setBooking(data)
     setLoading(false)
-  }
+  }, [bookingId])
 
   useEffect(() => {
     fetchBooking()
-  }, [bookingId])
+  }, [fetchBooking])
 
   const handleUploadBukti = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !bookingId) return
     setUploading(true)
 
     const fileName = `bukti-dp-${bookingId}-${Date.now()}.${file.name.split('.').pop()}`
     const { error: uploadError } = await supabase.storage.from('bukti-transfer').upload(fileName, file)
-    
+
     if (uploadError) {
       alert('Gagal upload bukti: ' + uploadError.message)
       setUploading(false)
@@ -55,11 +61,10 @@ export default function BayarDP() {
     }
 
     const { data } = supabase.storage.from('bukti-transfer').getPublicUrl(fileName)
-    
-    // Update database: ubah status menjadi dp_paid
+
     const { error } = await supabase
       .from('bookings')
-      .update({ 
+      .update({
         payment_proof_url: data.publicUrl,
         payment_status: 'dp_paid'
       })
@@ -70,7 +75,6 @@ export default function BayarDP() {
       setUploading(false)
     } else {
       setPesan('Bukti transfer berhasil diunggah! Mengarahkan ke halaman Pesanan Saya...')
-      // Langsung arahkan ke Pesanan Saya setelah 1.5 detik
       setTimeout(() => {
         router.push('/pesanan-saya')
       }, 1500)
@@ -83,9 +87,9 @@ export default function BayarDP() {
   return (
     <div className="min-h-screen bg-gray-50 p-6 md:p-10 text-black">
       <div className="max-w-md mx-auto bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-gray-100">
-        
+
         <h1 className="text-2xl font-bold mb-6 border-b pb-4 text-center">Pembayaran DP</h1>
-        
+
         <div className="bg-blue-50 p-4 rounded-xl mb-6 text-center">
           <p className="text-sm text-gray-600">Total DP yang harus dibayar:</p>
           <p className="text-3xl font-extrabold text-blue-600 mt-1">
@@ -119,12 +123,12 @@ export default function BayarDP() {
         ) : (
           <div>
             <label className="block text-sm font-bold mb-2">Unggah Bukti Transfer</label>
-            <input 
-              type="file" 
-              accept="image/*" 
-              onChange={handleUploadBukti} 
-              disabled={uploading} 
-              className="w-full border p-2 rounded-xl bg-gray-50 mb-4" 
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleUploadBukti}
+              disabled={uploading}
+              className="w-full border p-2 rounded-xl bg-gray-50 mb-4"
             />
             {uploading && <p className="text-blue-500 text-sm">Sedang mengunggah...</p>}
           </div>
@@ -132,13 +136,21 @@ export default function BayarDP() {
 
         {pesan && <p className="mt-4 text-center font-medium text-green-600 bg-green-50 p-3 rounded-lg">{pesan}</p>}
 
-        <button 
-          onClick={() => router.push('/pesanan-saya')} 
+        <button
+          onClick={() => router.push('/pesanan-saya')}
           className="w-full mt-6 bg-gray-800 text-white py-3 rounded-xl font-bold hover:bg-gray-900 transition"
         >
           Kembali ke Pesanan Saya
         </button>
       </div>
     </div>
+  )
+}
+
+export default function BayarDP() {
+  return (
+    <Suspense fallback={<div className="p-10 text-center">Memuat data pembayaran...</div>}>
+      <BayarDPContent />
+    </Suspense>
   )
 }

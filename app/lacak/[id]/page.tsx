@@ -1,5 +1,6 @@
 'use client'
-import { useEffect, useState, useRef } from 'react'
+
+import { Suspense, useEffect, useState, useRef } from 'react'
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -56,9 +57,9 @@ function RoutingMachine({ start, destinations }: { start: any, destinations: any
   return null
 }
 
-export default function LacakPesanan() {
+function LacakPesananContent() {
   const params = useParams()
-  const bookingId = params.id as string
+  const bookingId = params?.id as string
   const router = useRouter()
   const [booking, setBooking] = useState<any>(null)
   const [driverLoc, setDriverLoc] = useState<any>(null)
@@ -67,6 +68,11 @@ export default function LacakPesanan() {
 
   useEffect(() => {
     setIsClient(true)
+
+    if (!bookingId) {
+      setLoading(false)
+      return
+    }
 
     // 1. Ambil detail booking
     const fetchBooking = async () => {
@@ -140,5 +146,13 @@ export default function LacakPesanan() {
         </MapContainer>
       )}
     </div>
+  )
+}
+
+export default function LacakPesanan() {
+  return (
+    <Suspense fallback={<div className="p-10 text-center">Memuat peta...</div>}>
+      <LacakPesananContent />
+    </Suspense>
   )
 }

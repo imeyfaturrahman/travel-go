@@ -1,11 +1,12 @@
 'use client'
-import { useEffect, useState, useRef } from 'react'
+
+import { Suspense, useEffect, useState, useRef } from 'react'
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 
-export default function ChatRoom() {
+function ChatRoomContent() {
   const params = useParams()
-  const bookingId = params.id as string
+  const bookingId = params?.id as string
   const router = useRouter()
   const [user, setUser] = useState<any>(null)
   const [messages, setMessages] = useState<any[]>([])
@@ -21,6 +22,8 @@ export default function ChatRoom() {
   }, [messages])
 
   useEffect(() => {
+    if (!bookingId) return
+
     const fetchUser = async () => {
       const { data: { session } } = await supabase.auth.getSession()
       if (!session) return router.push('/login')
@@ -58,11 +61,11 @@ export default function ChatRoom() {
       .subscribe()
 
     return () => { supabase.removeChannel(channel) }
-  }, [bookingId, user?.id])
+  }, [bookingId, user?.id, router])
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newMessage.trim()) return
+    if (!newMessage.trim() || !user) return
 
     const pesanText = newMessage
     const tempId = `temp-${Date.now()}`
@@ -97,7 +100,7 @@ export default function ChatRoom() {
 
   const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
+    if (!file || !user) return
     setUploading(true)
 
     const fileName = `${bookingId}-${Date.now()}.${file.name.split('.').pop()}`
@@ -211,5 +214,13 @@ export default function ChatRoom() {
         </form>
       </div>
     </div>
+  )
+}
+
+export default function ChatRoom() {
+  return (
+    <Suspense fallback={<div className="p-10 text-center">Memuat obrolan...</div>}>
+      <ChatRoomContent />
+    </Suspense>
   )
 }

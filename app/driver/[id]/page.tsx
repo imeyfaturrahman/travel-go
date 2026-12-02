@@ -1,11 +1,12 @@
 'use client'
-import { useEffect, useState } from 'react'
+
+import { Suspense, useEffect, useState } from 'react'
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 
-export default function ProfilDriverPublik() {
+function ProfilDriverPublikContent() {
   const params = useParams()
-  const driverId = params.id as string
+  const driverId = params?.id as string
   const router = useRouter()
   const [driver, setDriver] = useState<any>(null)
   const [reviews, setReviews] = useState<any[]>([])
@@ -22,6 +23,8 @@ export default function ProfilDriverPublik() {
   }
 
   useEffect(() => {
+    if (!driverId) return
+
     const fetchData = async () => {
       // 1. Ambil data profil driver
       const { data: driverData } = await supabase
@@ -184,5 +187,13 @@ export default function ProfilDriverPublik() {
         )}
       </div>
     </div>
+  )
+}
+
+export default function ProfilDriverPublik() {
+  return (
+    <Suspense fallback={<div className="p-10 text-center">Memuat profil...</div>}>
+      <ProfilDriverPublikContent />
+    </Suspense>
   )
 }
