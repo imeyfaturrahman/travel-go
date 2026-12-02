@@ -44,9 +44,6 @@ export default function Register() {
           access_type: 'offline',
           prompt: 'consent',
         },
-        data: {
-          role: 'customer' // Default role untuk pendaftar via Google
-        }
       },
     })
   }
@@ -56,12 +53,12 @@ export default function Register() {
       <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
         <div className="text-center mb-8">
           <div className="w-32 h-32 mx-auto mb-4 flex items-center justify-center">
-  <img 
-    src="/logo.png" 
-    alt="Logo" 
-    className="w-full h-full object-contain" 
-  />
-</div>
+            <img 
+              src="/logo.png" 
+              alt="Logo" 
+              className="w-full h-full object-contain" 
+            />
+          </div>
           <h1 className="text-2xl font-bold text-gray-800">Buat Akun Baru</h1>
           <p className="text-gray-500 text-sm mt-1">Bergabunglah dengan TravelGo</p>
         </div>
