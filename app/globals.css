@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --foreground: #ededed;
+  }
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+  top: 0 !important; /* Mencegah halaman melompat jika ada banner Google */
+}
+
+/* =========================================
+   PENGATURAN GOOGLE TRANSLATE (SENSOR TINGGI)
+   ========================================= */
+
+/* 1. Menyembunyikan banner atas bawaan Google */
+.skiptranslate iframe,
+.goog-te-banner-frame {
+  display: none !important;
+}
+
+/* 2. Sembunyikan teks dan link Google */
+.goog-te-gadget {
+  font-family: inherit !important;
+  color: transparent !important; 
+  font-size: 0px !important; 
+}
+
+.goog-logo-link,
+.goog-te-gadget > span,
+.goog-te-gadget > a {
+  display: none !important;
+}
+
+/* 3. Kunci Tinggi Kotak Google Translate */
+/* Kita paksa tingginya hanya setinggi dropdown (sekitar 40px) 
+   dan sembunyikan sisanya (teks Google di bawahnya) */
+#google_translate_element {
+  height: 42px !important; 
+  overflow: hidden !important;
+  position: relative !important;
+}
+
+/* 4. Memaksa kotak dropdown agar muncul normal dan didesain ulang */
+.goog-te-gadget .goog-te-combo {
+  display: block !important;
+  visibility: visible !important;
+  font-size: 14px !important;
+  color: #374151 !important; 
+  font-family: inherit !important;
+  background-color: #ffffff !important;
+  padding: 8px 12px !important;
+  border-radius: 8px !important; 
+  border: 1px solid #d1d5db !important; 
+  outline: none !important;
+  cursor: pointer !important;
+  width: 100% !important;
+  min-width: 150px !important;
+  line-height: normal !important;
+}
+
+/* 5. Efek hover */
+.goog-te-gadget .goog-te-combo:hover {
+  border-color: #3b82f6 !important; 
+}
+
+/* 6. Menghilangkan garis kotak fokus bawaan Google */
+.goog-te-gadget-simple {
+  border: none !important;
+  background-color: transparent !important;
+}
+
+/* =========================================
+   PENGATURAN INPUT FORM
+   ========================================= */
+
+input::placeholder,
+textarea::placeholder {
+  color: #6b7280 !important; 
+  opacity: 1 !important; 
+  font-weight: 400;
+}
