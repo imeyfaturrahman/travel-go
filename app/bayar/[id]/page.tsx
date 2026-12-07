@@ -280,7 +280,7 @@ function BayarDPContent() {
           </div>
 
           <p className="text-xs text-red-500 mt-3 font-medium">
-            *Pastikan nominal transfer sesuai dengan Total DP di atas.
+            *Pastikan nominal transfer sesuai dengan Total DP di atas.(HATI-HATI TRANSAKSI DI LUAR WEBSITE RESIKO DITANGGUNG CUSTOMER,JIKA DRIVER MEMBATALKAN MAKA DP/BIAYA YANG DI TRANSFER AKAN DIKEMBALIKAN OLEH ADMIN) )
           </p>
 
         </div>
