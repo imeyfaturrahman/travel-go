@@ -262,16 +262,21 @@ function BayarDPContent() {
 
           <div className="space-y-1 text-sm">
             <p>
-              <strong>Bank:</strong> BCA (Contoh)
+              <strong>Bank:</strong> (BELUM ADA)
             </p>
 
             <p>
-              <strong>No. Rekening:</strong> 1234567890
+              <strong>No. Rekening:</strong> (BELUM ADA)
             </p>
 
             <p>
-              <strong>Atas Nama:</strong> PT TravelGo Indonesia
+              <strong>Atas Nama:</strong> MASIH TAHAP PERKEMBANGAN
             </p>
+
+            <p>
+              <strong>KONFIRMASI CEPAT :</strong> SILAHKAN CHAT ADMIN
+            </p>
+
           </div>
 
           <p className="text-xs text-red-500 mt-3 font-medium">
