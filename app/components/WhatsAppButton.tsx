@@ -6,7 +6,7 @@ import { useState } from 'react'
 export default function WhatsAppButton() {
   const [isVisible, setIsVisible] = useState(true)
 
-  const nomorAdmin = '6281234567890'
+  const nomorAdmin = '6282359202131'
 
   const pesan = encodeURIComponent(
     'Halo Admin TravelGo, saya ingin bertanya mengenai layanan TravelGo.'
