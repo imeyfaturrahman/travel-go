@@ -1,7 +1,7 @@
 
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../supabase'
 import { useRouter } from 'next/navigation'
 
@@ -9,18 +9,18 @@ export default function AdminPage() {
   const [drivers, setDrivers] = useState<any[]>([])
   const [bookings, setBookings] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [verifyingDriver, setVerifyingDriver] = useState<string | null>(null)
   const [verifyingPayment, setVerifyingPayment] = useState<string | null>(null)
 
   const router = useRouter()
 
-  // EMAIL ADMIN
   const ADMIN_EMAIL = 'imeyfaturrahman.if31@gmail.com'
 
   // =====================================================
   // FUNGSI AMBIL DATA DRIVER
   // =====================================================
-  const fetchDrivers = async () => {
+  const fetchDrivers = useCallback(async () => {
     const { data, error } = await supabase
       .from('driver_profiles')
       .select('*')
@@ -33,12 +33,12 @@ export default function AdminPage() {
     }
 
     setDrivers(data || [])
-  }
+  }, [])
 
   // =====================================================
-  // FUNGSI AMBIL DATA BOOKING
+  // FUNGSI AMBIL DATA BOOKING / PEMBAYARAN DP
   // =====================================================
-  const fetchBookings = async () => {
+  const fetchBookings = useCallback(async () => {
     const { data, error } = await supabase
       .from('bookings')
       .select(`
@@ -55,14 +55,31 @@ export default function AdminPage() {
       return
     }
 
+    console.log('DATA PEMBAYARAN DP:', data)
+
     setBookings(data || [])
+  }, [])
+
+  // =====================================================
+  // MUAT ULANG SEMUA DATA
+  // =====================================================
+  const handleRefresh = async () => {
+    setRefreshing(true)
+
+    await Promise.all([
+      fetchDrivers(),
+      fetchBookings()
+    ])
+
+    setRefreshing(false)
   }
 
   // =====================================================
-  // CEK ADMIN
+  // CEK ADMIN DAN AKTIFKAN REALTIME
   // =====================================================
   useEffect(() => {
     let active = true
+    let channel: ReturnType<typeof supabase.channel> | null = null
 
     const checkAdmin = async () => {
       const {
@@ -72,7 +89,11 @@ export default function AdminPage() {
 
       if (!active) return
 
-      if (error || !session || session.user.email !== ADMIN_EMAIL) {
+      if (
+        error ||
+        !session ||
+        session.user.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+      ) {
         alert('Akses Ditolak: Anda bukan Admin!')
         router.replace('/')
         setLoading(false)
@@ -84,17 +105,38 @@ export default function AdminPage() {
         fetchBookings()
       ])
 
-      if (active) {
-        setLoading(false)
-      }
+      if (!active) return
+
+      setLoading(false)
+
+      // REALTIME: DETEKSI PERUBAHAN DATA BOOKING
+      channel = supabase
+        .channel('admin-bookings-realtime')
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'bookings'
+          },
+          async () => {
+            console.log('Ada perubahan data booking. Memuat ulang...')
+            await fetchBookings()
+          }
+        )
+        .subscribe()
     }
 
     checkAdmin()
 
     return () => {
       active = false
+
+      if (channel) {
+        supabase.removeChannel(channel)
+      }
     }
-  }, [router])
+  }, [router, fetchDrivers, fetchBookings])
 
   // =====================================================
   // FUNGSI VERIFIKASI DRIVER
@@ -127,14 +169,10 @@ export default function AdminPage() {
         return
       }
 
-      // Periksa apakah benar-benar ada baris yang berhasil diubah
       if (!data) {
         alert(
-          'Data driver tidak berubah. Kemungkinan penyebabnya:\n\n' +
-          '1. Kebijakan RLS Supabase belum mengizinkan admin melakukan UPDATE.\n' +
-          '2. ID driver tidak ditemukan.\n' +
-          '3. Driver sudah terverifikasi sebelumnya.\n\n' +
-          'Periksa pengaturan RLS tabel driver_profiles.'
+          'Data driver tidak berubah. Periksa kebijakan RLS, ID driver, ' +
+          'atau status verifikasi driver.'
         )
 
         await fetchDrivers()
@@ -143,12 +181,10 @@ export default function AdminPage() {
 
       alert('Driver berhasil diverifikasi!')
 
-      // Hilangkan driver dari daftar menunggu verifikasi
       setDrivers(prev =>
         prev.filter(driver => driver.id !== id)
       )
 
-      // Ambil ulang data terbaru dari Supabase
       await fetchDrivers()
 
     } catch (err: any) {
@@ -244,13 +280,24 @@ export default function AdminPage() {
             Admin Dashboard
           </h1>
 
-          <button
-            onClick={() => router.push('/')}
-            className="bg-gray-800 text-white px-4 py-2 rounded-lg hover:bg-gray-900"
-          >
-            Kembali ke Dashboard
-          </button>
+          <div className="flex gap-2">
 
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 disabled:bg-gray-400"
+            >
+              {refreshing ? 'Memuat...' : '🔄 Muat Ulang'}
+            </button>
+
+            <button
+              onClick={() => router.push('/')}
+              className="bg-gray-800 text-white px-4 py-2 rounded-lg hover:bg-gray-900"
+            >
+              Kembali ke Dashboard
+            </button>
+
+          </div>
         </div>
 
         {/* =====================================================
@@ -416,7 +463,7 @@ export default function AdminPage() {
 
                     </div>
 
-                    {/* TOMBOL VERIFIKASI */}
+                    {/* TOMBOL VERIFIKASI DRIVER */}
                     <div className="flex gap-2">
 
                       <button
@@ -465,6 +512,10 @@ export default function AdminPage() {
             2. Verifikasi Pembayaran DP
           </h2>
 
+          <p className="text-sm text-gray-500 mb-4">
+            Daftar ini menampilkan pesanan dengan status dp_paid.
+          </p>
+
           {bookings.length === 0 ? (
 
             <div className="bg-white p-8 rounded-xl shadow-sm border text-center text-gray-500">
@@ -487,14 +538,14 @@ export default function AdminPage() {
                     <p className="text-sm text-gray-500 mb-1">
                       Pesanan dari Driver:{' '}
                       <strong>
-                        {b.driver_profiles?.nama_lengkap}
+                        {b.driver_profiles?.nama_lengkap || '-'}
                       </strong>
                     </p>
 
                     <p className="text-sm text-gray-500 mb-1">
                       Mobil:{' '}
                       <strong>
-                        {b.driver_cars?.nama_mobil}
+                        {b.driver_cars?.nama_mobil || '-'}
                       </strong>
                     </p>
 
@@ -503,7 +554,11 @@ export default function AdminPage() {
                     </p>
 
                     <p className="text-xs text-gray-500 mb-2">
-                      Status: {b.payment_status}
+                      ID Pesanan: {b.id}
+                    </p>
+
+                    <p className="text-xs text-gray-500 mb-3">
+                      Status: <strong className="text-orange-600">{b.payment_status}</strong>
                     </p>
 
                     {/* BUKTI TRANSFER */}
@@ -511,7 +566,7 @@ export default function AdminPage() {
 
                       <div className="mb-4">
 
-                        <p className="text-sm font-bold mb-1">
+                        <p className="text-sm font-bold mb-2">
                           Bukti Transfer:
                         </p>
 
@@ -523,17 +578,27 @@ export default function AdminPage() {
                           <img
                             src={b.payment_proof_url}
                             alt="Bukti transfer"
-                            className="w-48 h-32 object-contain border rounded"
+                            className="w-64 h-48 object-contain border rounded-lg bg-white"
                           />
                         </a>
+
+                        <p className="text-xs text-green-600 mt-2">
+                          Bukti transfer berhasil tersimpan.
+                          Klik gambar untuk melihat ukuran penuh.
+                        </p>
 
                       </div>
 
                     ) : (
 
-                      <p className="text-sm text-red-500">
-                        Belum upload bukti.
-                      </p>
+                      <div className="bg-red-50 border border-red-200 text-red-600 p-3 rounded-lg mb-4">
+                        <p className="text-sm font-bold">
+                          ⚠️ URL bukti transfer belum tersimpan.
+                        </p>
+                        <p className="text-xs mt-1">
+                          Periksa kembali proses upload dan kolom payment_proof_url di Supabase.
+                        </p>
+                      </div>
 
                     )}
 
@@ -542,7 +607,7 @@ export default function AdminPage() {
 
                       <button
                         onClick={() => handleVerifyPayment(b.id)}
-                        disabled={verifyingPayment !== null}
+                        disabled={verifyingPayment !== null || !b.payment_proof_url}
                         className="bg-blue-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-blue-700 transition disabled:bg-gray-400 disabled:cursor-not-allowed"
                       >
                         {verifyingPayment === b.id
