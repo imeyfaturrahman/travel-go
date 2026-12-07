@@ -1,4 +1,6 @@
+
 import GoogleTranslate from './GoogleTranslate'
+import WhatsAppButton from './components/WhatsAppButton'
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -18,14 +20,25 @@ export const metadata: Metadata = {
   description: "Website Travel & Driver Booking",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode
+}) {
   return (
-    <html lang="id" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html
+      lang="id"
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+    >
       <body className="min-h-full flex flex-col">
-        
-        <GoogleTranslate /> 
+
+        <GoogleTranslate />
 
         {children}
+
+        {/* Tombol WhatsApp Admin */}
+        <WhatsAppButton />
+
       </body>
     </html>
   );
