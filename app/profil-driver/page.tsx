@@ -69,14 +69,13 @@ export default function ProfilDriver() {
   const [carPhoto, setCarPhoto] = useState<File | null>(null)
   const [existingCarPhoto, setExistingCarPhoto] = useState('')
 
-  // Memuat daftar negara dari REST Countries.
+  // Memuat daftar negara melalui API Route server TravelGo.
   const loadCountries = async () => {
     setLoadingNegara(true)
     try {
-      const response = await fetch(
-        'https://restcountries.com/v3.1/all?fields=name,cca2',
-        { cache: 'no-store' }
-      )
+      // Ambil melalui API Route TravelGo agar browser tidak bergantung
+      // langsung pada akses ke layanan REST Countries.
+      const response = await fetch('/api/negara', { cache: 'no-store' })
       if (!response.ok) throw new Error('Gagal mengambil daftar negara.')
 
       const result = await response.json()
