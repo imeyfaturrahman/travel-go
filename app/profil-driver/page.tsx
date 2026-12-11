@@ -1,4 +1,3 @@
-
 'use client'
 
 import { useEffect, useState } from 'react'
@@ -63,7 +62,8 @@ export default function ProfilDriver() {
     ? 'Foto SIM A/C'
     : 'Driving Licence'
 
-  const documentAccept = 'image/jpeg,image/png,image/webp,image/jpg,application/pdf'
+  const documentAccept =
+    'image/jpeg,image/png,image/webp,image/jpg,application/pdf'
 
   // State Daftar Mobil & Bookingan Aktif
   const [cars, setCars] = useState<any[]>([])
@@ -551,6 +551,7 @@ export default function ProfilDriver() {
     }
   }
 
+  // Mengambil profil, dokumen, mobil, dan booking dari Supabase.
   const fetchData = async () => {
     const {
       data: { session },
@@ -562,11 +563,15 @@ export default function ProfilDriver() {
 
     setUser(session.user)
 
-    const { data: profil } = await supabase
+    const { data: profil, error: profileError } = await supabase
       .from('driver_profiles')
       .select('*')
       .eq('id', session.user.id)
-      .single()
+      .maybeSingle()
+
+    if (profileError) {
+      console.error('Gagal mengambil profil driver:', profileError)
+    }
 
     if (profil) {
       setNamaLengkap(profil.nama_lengkap || '')
@@ -580,7 +585,8 @@ export default function ProfilDriver() {
       setDesa(profil.desa || '')
       setAlamatLengkap(profil.alamat_lengkap || '')
 
-      // Verifikasi Dokumen
+      // URL KTP dan SIM selalu diambil dari database.
+      // Inilah yang membuat dokumen tetap tampil setelah refresh.
       setKtpUrl(profil.ktp_url || '')
       setSimUrl(profil.sim_url || '')
       setIsVerified(profil.is_verified || false)
@@ -618,24 +624,34 @@ export default function ProfilDriver() {
   const handleUploadAvatar = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0]
+    const input = e.target
+    const file = input.files?.[0]
+
     if (!file) return
 
     if (!user) {
       alert('Silakan login kembali.')
+      input.value = ''
       return
     }
 
     setSavingProfile(true)
 
     try {
-      const fileName = `avatar-${user.id}-${Math.random()}.${file.name
-        .split('.')
-        .pop()}`
+      const extension =
+        file.name.split('.').pop()?.toLowerCase() || 'jpg'
+
+      const fileName = `avatar-${user.id}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${extension}`
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
-        .upload(fileName, file)
+        .upload(fileName, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type,
+        })
 
       if (uploadError) {
         throw uploadError
@@ -645,40 +661,47 @@ export default function ProfilDriver() {
         .from('avatars')
         .getPublicUrl(fileName)
 
-      setAvatarUrl(data.publicUrl)
+      const newAvatarUrl = data.publicUrl
 
       const { error: updateError } = await supabase
         .from('driver_profiles')
-        .update({ avatar_url: data.publicUrl })
+        .update({ avatar_url: newAvatarUrl })
         .eq('id', user.id)
 
       if (updateError) {
         throw updateError
       }
+
+      setAvatarUrl(newAvatarUrl)
+      alert('Foto profil berhasil disimpan!')
     } catch (error: any) {
       alert('Gagal upload foto: ' + error.message)
     } finally {
       setSavingProfile(false)
-      e.target.value = ''
+      input.value = ''
     }
   }
 
-  // Upload dokumen identitas dan SIM / Driving Licence.
+  // Upload dokumen KTP dan SIM.
+  // File lama tidak dihapus dan tidak ditimpa.
   const handleUploadDoc = async (
     e: React.ChangeEvent<HTMLInputElement>,
     type: 'ktp' | 'sim'
   ) => {
-    const file = e.target.files?.[0]
+    const input = e.target
+    const file = input.files?.[0]
+
     if (!file) return
 
     if (!user) {
       alert('Silakan login kembali.')
-      e.target.value = ''
+      input.value = ''
       return
     }
 
     const allowedTypes = [
       'image/jpeg',
+      'image/jpg',
       'image/png',
       'image/webp',
       'application/pdf',
@@ -690,7 +713,7 @@ export default function ProfilDriver() {
           ? 'Format file harus JPG, PNG, WEBP, atau PDF.'
           : 'File format must be JPG, PNG, WEBP, or PDF.'
       )
-      e.target.value = ''
+      input.value = ''
       return
     }
 
@@ -701,19 +724,32 @@ export default function ProfilDriver() {
           ? 'Ukuran file maksimal 10 MB.'
           : 'Maximum file size is 10 MB.'
       )
-      e.target.value = ''
+      input.value = ''
       return
     }
+
+    // Simpan URL sebelumnya agar tetap tersedia jika upload gagal.
+    const previousUrl = type === 'ktp' ? ktpUrl : simUrl
 
     setUploadingDoc(true)
 
     try {
-      const extension = file.name.split('.').pop()?.toLowerCase() || 'file'
-      const fileName = `doc-${type}-${user.id}-${Date.now()}.${extension}`
+      const extension =
+        file.name.split('.').pop()?.toLowerCase() || 'jpg'
 
+      // Nama unik agar file lama tidak tertimpa.
+      const fileName = `doc-${type}-${user.id}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${extension}`
+
+      // Upload file baru ke bucket documents.
       const { error: uploadError } = await supabase.storage
         .from('documents')
-        .upload(fileName, file)
+        .upload(fileName, file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: file.type,
+        })
 
       if (uploadError) {
         throw uploadError
@@ -723,9 +759,17 @@ export default function ProfilDriver() {
         .from('documents')
         .getPublicUrl(fileName)
 
-      const updateData = {
-        [`${type}_url`]: data.publicUrl,
+      const newUrl = data.publicUrl
+
+      if (!newUrl) {
+        throw new Error('URL dokumen gagal dibuat.')
       }
+
+      // Simpan URL baru ke kolom yang sesuai.
+      const updateData =
+        type === 'ktp'
+          ? { ktp_url: newUrl }
+          : { sim_url: newUrl }
 
       const { error: updateError } = await supabase
         .from('driver_profiles')
@@ -733,30 +777,38 @@ export default function ProfilDriver() {
         .eq('id', user.id)
 
       if (updateError) {
+        // URL sebelumnya tidak diubah jika penyimpanan database gagal.
+        if (type === 'ktp') {
+          setKtpUrl(previousUrl)
+        } else {
+          setSimUrl(previousUrl)
+        }
+
         throw updateError
       }
 
+      // Tampilkan URL baru setelah database berhasil diperbarui.
       if (type === 'ktp') {
-        setKtpUrl(data.publicUrl)
-      }
-
-      if (type === 'sim') {
-        setSimUrl(data.publicUrl)
+        setKtpUrl(newUrl)
+      } else {
+        setSimUrl(newUrl)
       }
 
       alert(
         isIndonesia
-          ? `Dokumen ${type.toUpperCase()} berhasil diunggah! Menunggu verifikasi Admin.`
-          : `${type === 'ktp' ? 'Identity document' : 'Driving licence'} uploaded successfully! Waiting for Admin verification.`
+          ? `Dokumen ${type.toUpperCase()} berhasil disimpan! Menunggu verifikasi Admin.`
+          : `${type === 'ktp' ? 'Identity document' : 'Driving licence'} saved successfully! Waiting for Admin verification.`
       )
     } catch (error: any) {
       alert(
-        (isIndonesia ? 'Gagal upload dokumen: ' : 'Document upload failed: ') +
-          error.message
+        (isIndonesia
+          ? 'Gagal upload dokumen: '
+          : 'Document upload failed: ') +
+          (error?.message || 'Terjadi kesalahan.')
       )
     } finally {
       setUploadingDoc(false)
-      e.target.value = ''
+      input.value = ''
     }
   }
 
@@ -814,6 +866,8 @@ export default function ProfilDriver() {
     setSavingProfile(true)
 
     try {
+      // Tidak memasukkan ktp_url atau sim_url di sini.
+      // Jadi proses simpan profil tidak akan menghapus URL dokumen.
       const { error } = await supabase
         .from('driver_profiles')
         .upsert({
@@ -905,13 +959,20 @@ export default function ProfilDriver() {
     let fotoUrl = existingCarPhoto
 
     if (carPhoto) {
-      const fileName = `car-${user.id}-${Math.random()}.${carPhoto.name
-        .split('.')
-        .pop()}`
+      const extension =
+        carPhoto.name.split('.').pop()?.toLowerCase() || 'jpg'
+
+      const fileName = `car-${user.id}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2)}.${extension}`
 
       const { error: uploadError } = await supabase.storage
         .from('cars')
-        .upload(fileName, carPhoto)
+        .upload(fileName, carPhoto, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: carPhoto.type,
+        })
 
       if (uploadError) {
         return alert('Gagal upload foto: ' + uploadError.message)
