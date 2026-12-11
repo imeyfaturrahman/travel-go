@@ -46,7 +46,6 @@ export default function ProfilDriver() {
   // State Verifikasi Dokumen
   const [ktpUrl, setKtpUrl] = useState('')
   const [simUrl, setSimUrl] = useState('')
-  const [stnkUrl, setStnkUrl] = useState('')
   const [isVerified, setIsVerified] = useState(false)
   const [uploadingDoc, setUploadingDoc] = useState(false)
 
@@ -436,7 +435,6 @@ const loadCountries = async () => {
       // Verifikasi Dokumen
       setKtpUrl(profil.ktp_url || '')
       setSimUrl(profil.sim_url || '')
-      setStnkUrl(profil.stnk_url || '')
       setIsVerified(profil.is_verified || false)
       restoreSavedAddressOptions(profil)
     }
@@ -465,32 +463,58 @@ const loadCountries = async () => {
     setSavingProfile(false)
   }
 
-  const handleUploadDoc = async (e: React.ChangeEvent<HTMLInputElement>, type: 'ktp' | 'sim' | 'stnk') => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    setUploadingDoc(true)
+  
+const handleUploadDoc = async (
+  e: React.ChangeEvent<HTMLInputElement>,
+  type: 'ktp' | 'sim'
+) => {
+  const file = e.target.files?.[0]
+  if (!file) return
 
-    const fileName = `doc-${type}-${user.id}-${Date.now()}.${file.name.split('.').pop()}`
-    const { error } = await supabase.storage.from('documents').upload(fileName, file)
-    
-    if (error) {
-      alert('Gagal upload: ' + error.message)
-      setUploadingDoc(false)
-      return
-    }
+  setUploadingDoc(true)
 
-    const { data } = supabase.storage.from('documents').getPublicUrl(fileName)
-    
-    const updateData = { [`${type}_url`]: data.publicUrl }
-    await supabase.from('driver_profiles').update(updateData).eq('id', user.id)
+  const fileName = `doc-${type}-${user.id}-${Date.now()}.${file.name.split('.').pop()}`
 
-    if (type === 'ktp') setKtpUrl(data.publicUrl)
-    if (type === 'sim') setSimUrl(data.publicUrl)
-    if (type === 'stnk') setStnkUrl(data.publicUrl)
+  const { error } = await supabase.storage
+    .from('documents')
+    .upload(fileName, file)
 
-    alert(`Dokumen ${type.toUpperCase()} berhasil diunggah! Menunggu verifikasi Admin.`)
+  if (error) {
+    alert('Gagal upload: ' + error.message)
     setUploadingDoc(false)
+    e.target.value = ''
+    return
   }
+
+  const { data } = supabase.storage
+    .from('documents')
+    .getPublicUrl(fileName)
+
+  const updateData = {
+    [`${type}_url`]: data.publicUrl,
+  }
+
+  const { error: updateError } = await supabase
+    .from('driver_profiles')
+    .update(updateData)
+    .eq('id', user.id)
+
+  if (updateError) {
+    alert('Dokumen berhasil diunggah, tetapi gagal menyimpan URL: ' + updateError.message)
+    setUploadingDoc(false)
+    e.target.value = ''
+    return
+  }
+
+  if (type === 'ktp') setKtpUrl(data.publicUrl)
+  if (type === 'sim') setSimUrl(data.publicUrl)
+
+  alert(`Dokumen ${type.toUpperCase()} berhasil diunggah! Menunggu verifikasi Admin.`)
+
+  setUploadingDoc(false)
+  e.target.value = ''
+}
+
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -769,7 +793,7 @@ const loadCountries = async () => {
                 )}
               </h3>
               
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* KTP */}
                 <div className="bg-white p-3 rounded-lg border">
                   <p className="text-sm font-bold mb-2">Foto KTP</p>
@@ -784,12 +808,7 @@ const loadCountries = async () => {
                   {simUrl && <img src={simUrl} alt="SIM" className="w-full h-24 object-cover rounded border" />}
                 </div>
                 
-                {/* STNK */}
-                <div className="bg-white p-3 rounded-lg border">
-                  <p className="text-sm font-bold mb-2">Foto STNK</p>
-                  <input type="file" accept="image/*" onChange={(e) => handleUploadDoc(e, 'stnk')} disabled={uploadingDoc} className="w-full text-xs mb-2" />
-                  {stnkUrl && <img src={stnkUrl} alt="STNK" className="w-full h-24 object-cover rounded border" />}
-                </div>
+                
               </div>
               <p className="text-xs text-gray-500 mt-2">*Pastikan foto terlihat jelas. Verifikasi akan dilakukan oleh Admin.</p>
             </div>
