@@ -1,7 +1,7 @@
 
 'use client'
 
-import { Suspense, useEffect, useState, useRef } from 'react'
+import { Suspense, useEffect, useState, useRef, useMemo } from 'react'
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -31,6 +31,105 @@ interface DriverLocationPayload {
   updated_at?: string
 }
 
+// Mengamankan URL sebelum dimasukkan ke HTML marker Leaflet
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"']/g, (char) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    }
+
+    return entities[char]
+  })
+}
+
+// Marker Driver dengan foto profil
+function DriverPhotoMarker({
+  position,
+  avatarUrl
+}: {
+  position: [number, number]
+  avatarUrl: string | null
+}) {
+  const driverIcon = useMemo(() => {
+    const L = require('leaflet')
+
+    const safeUrl = avatarUrl ? escapeHtml(avatarUrl) : ''
+
+    const html = safeUrl
+      ? `
+        <div style="
+          width:54px;
+          height:54px;
+          border-radius:50%;
+          border:4px solid white;
+          box-shadow:0 2px 10px rgba(0,0,0,.45);
+          background:#e5e7eb;
+          overflow:hidden;
+          position:relative;
+        ">
+          <img
+            src="${safeUrl}"
+            alt="Foto Driver"
+            style="
+              width:100%;
+              height:100%;
+              object-fit:cover;
+              border-radius:50%;
+            "
+            onerror="
+              this.style.display='none';
+              this.nextElementSibling.style.display='flex';
+            "
+          />
+          <div style="
+            display:none;
+            position:absolute;
+            inset:0;
+            align-items:center;
+            justify-content:center;
+            background:#2563eb;
+            color:white;
+            font-size:25px;
+          ">👤</div>
+        </div>
+      `
+      : `
+        <div style="
+          width:54px;
+          height:54px;
+          border-radius:50%;
+          border:4px solid white;
+          box-shadow:0 2px 10px rgba(0,0,0,.45);
+          background:#2563eb;
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          color:white;
+          font-size:25px;
+        ">👤</div>
+      `
+
+    return L.divIcon({
+      html,
+      className: '',
+      iconSize: [54, 54],
+      iconAnchor: [27, 27]
+    })
+  }, [avatarUrl])
+
+  return (
+    <Marker
+      position={position}
+      icon={driverIcon}
+    />
+  )
+}
+
+// Membuat rute perjalanan
 function RoutingMachine({
   start,
   destinations
@@ -103,13 +202,15 @@ function LacakPesananContent() {
 
   const [booking, setBooking] = useState<any>(null)
   const [driverLoc, setDriverLoc] = useState<any>(null)
+  const [driverPhoto, setDriverPhoto] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [isClient, setIsClient] = useState(false)
+
   const [locationMessage, setLocationMessage] = useState(
     'Menunggu lokasi Driver...'
   )
 
-  const lastUpdatedRef = useRef<string | null>(null)
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null)
 
   useEffect(() => {
     setIsClient(true)
@@ -127,7 +228,7 @@ function LacakPesananContent() {
     const initTracking = async () => {
       setLoading(true)
 
-      // 1. Ambil booking
+      // 1. Ambil data booking
       const { data: bookingData, error: bookingError } =
         await supabase
           .from('bookings')
@@ -154,7 +255,24 @@ function LacakPesananContent() {
         return
       }
 
-      // Fungsi validasi dan pemasangan koordinat
+      // 2. Ambil foto profil Driver dari driver_profiles.avatar_url
+      const { data: profileData, error: profileError } =
+        await supabase
+          .from('driver_profiles')
+          .select('avatar_url')
+          .eq('id', driverId)
+          .maybeSingle()
+
+      if (!active) return
+
+      if (profileError) {
+        console.error('Gagal mengambil foto Driver:', profileError)
+        setDriverPhoto(null)
+      } else {
+        setDriverPhoto(profileData?.avatar_url || null)
+      }
+
+      // 3. Fungsi validasi dan pemasangan koordinat GPS
       const applyLocation = (loc: DriverLocationPayload) => {
         if (String(loc.driver_id) !== driverId) return
 
@@ -174,10 +292,14 @@ function LacakPesananContent() {
 
         setDriverLoc({ lat, lng })
         setLocationMessage('Lokasi Driver berhasil diperbarui.')
-        lastUpdatedRef.current = loc.updated_at || new Date().toISOString()
+
+        const updated =
+          loc.updated_at || new Date().toISOString()
+
+        setLastUpdated(updated)
       }
 
-      // 2. Ambil lokasi terakhir yang tersimpan
+      // 4. Ambil lokasi terakhir Driver
       const { data: locationData, error: locationError } =
         await supabase
           .from('driver_locations')
@@ -191,6 +313,7 @@ function LacakPesananContent() {
         applyLocation(locationData)
       } else {
         console.log('Lokasi Driver belum tersedia:', locationError)
+
         setLocationMessage(
           locationError
             ? `Gagal membaca lokasi: ${locationError.message}`
@@ -198,7 +321,7 @@ function LacakPesananContent() {
         )
       }
 
-      // 3. Pasang listener Realtime setelah driver_id diketahui
+      // 5. Aktifkan listener GPS Realtime
       channel = supabase
         .channel(`lacak-${bookingId}-${driverId}`)
         .on(
@@ -283,6 +406,7 @@ function LacakPesananContent() {
   return (
     <div className="h-screen w-full relative">
 
+      {/* Tombol kembali */}
       <button
         onClick={() => router.back()}
         className="absolute top-4 left-4 z-[1000] bg-white px-4 py-2 rounded-lg shadow-md font-bold"
@@ -292,30 +416,58 @@ function LacakPesananContent() {
 
       {/* STATUS LOKASI */}
       <div className="absolute top-16 left-4 right-4 z-[1000] bg-white p-3 rounded-lg shadow-md max-w-sm">
-        <p className="font-bold text-sm">
-          Pelacakan Driver
-        </p>
 
-        <p className="text-xs mt-1 text-gray-700">
-          {locationMessage}
-        </p>
+        <div className="flex items-center gap-3">
 
-        {driverLoc && (
-          <p className="text-xs mt-1 text-green-700">
-            Latitude: {driverLoc.lat.toFixed(6)}
-            <br />
-            Longitude: {driverLoc.lng.toFixed(6)}
+          {driverPhoto ? (
+            <img
+              src={driverPhoto}
+              alt="Foto Driver"
+              className="w-12 h-12 rounded-full object-cover border shadow-sm"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none'
+              }}
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center text-xl">
+              👤
+            </div>
+          )}
+
+          <div>
+            <p className="font-bold text-sm">
+              Pelacakan Driver
+            </p>
+
+            <p className="text-xs text-gray-600">
+              {driverPhoto ? 'Foto profil Driver' : 'Foto Driver belum tersedia'}
+            </p>
+          </div>
+        </div>
+
+        <div className="border-t mt-3 pt-2">
+          <p className="text-xs text-gray-700">
+            {locationMessage}
           </p>
-        )}
 
-        {lastUpdatedRef.current && (
-          <p className="text-[10px] text-gray-500 mt-1">
-            Pembaruan terakhir:{' '}
-            {new Date(lastUpdatedRef.current).toLocaleTimeString('id-ID')}
-          </p>
-        )}
+          {driverLoc && (
+            <p className="text-xs mt-1 text-green-700">
+              Latitude: {driverLoc.lat.toFixed(6)}
+              <br />
+              Longitude: {driverLoc.lng.toFixed(6)}
+            </p>
+          )}
+
+          {lastUpdated && (
+            <p className="text-[10px] text-gray-500 mt-1">
+              Pembaruan terakhir:{' '}
+              {new Date(lastUpdated).toLocaleTimeString('id-ID')}
+            </p>
+          )}
+        </div>
       </div>
 
+      {/* PETA */}
       {isClient && (
         <MapContainer
           center={start}
@@ -330,13 +482,16 @@ function LacakPesananContent() {
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
 
+          {/* Rute perjalanan */}
           <RoutingMachine
             start={start}
             destinations={destinations}
           />
 
+          {/* Lokasi jemput */}
           <Marker position={start} />
 
+          {/* Lokasi tujuan */}
           {destinations.map((d: any, i: number) => (
             <Marker
               key={i}
@@ -344,10 +499,12 @@ function LacakPesananContent() {
             />
           ))}
 
+          {/* Posisi Driver dengan foto profil */}
           {driverLoc && (
             <>
-              <Marker
+              <DriverPhotoMarker
                 position={[driverLoc.lat, driverLoc.lng]}
+                avatarUrl={driverPhoto}
               />
 
               <FollowDriver driverLoc={driverLoc} />
