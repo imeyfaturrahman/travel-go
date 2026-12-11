@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 
 type RouteContext = {
-  params: { path: string[] } | Promise<{ path: string[] }>
+  params: Promise<{ path: string[] }>
 }
 
 // Proxy server-side untuk API wilayah.id.
