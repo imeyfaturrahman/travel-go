@@ -70,31 +70,58 @@ export default function ProfilDriver() {
   const [existingCarPhoto, setExistingCarPhoto] = useState('')
 
   // Memuat daftar negara melalui API Route server TravelGo.
-  const loadCountries = async () => {
-    setLoadingNegara(true)
-    try {
-      // Ambil melalui API Route TravelGo agar browser tidak bergantung
-      // langsung pada akses ke layanan REST Countries.
-      const response = await fetch('/api/negara', { cache: 'no-store' })
-      if (!response.ok) throw new Error('Gagal mengambil daftar negara.')
+  
+const loadCountries = async () => {
+  setLoadingNegara(true)
 
-      const result = await response.json()
-      const options: CountryOption[] = result
-        .map((item: any) => ({
-          name: item.name?.common || '',
-          code: item.cca2 || '',
-        }))
-        .filter((item: CountryOption) => item.name && item.code)
-        .sort((a: CountryOption, b: CountryOption) => a.name.localeCompare(b.name))
+  try {
+    const response = await fetch('/api/negara', {
+      cache: 'no-store',
+    })
 
-      setDaftarNegara(options)
-    } catch (error) {
-      console.error(error)
-      setAlamatLookupError('Daftar negara gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.')
-    } finally {
-      setLoadingNegara(false)
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(
+        data?.error || 'Gagal mengambil daftar negara.'
+      )
     }
+
+    const options: CountryOption[] = (
+      Array.isArray(data) ? data : []
+    )
+      .map((item: any) => ({
+        name: item.name || '',
+        code: item.code || '',
+      }))
+      .filter(
+        (item: CountryOption) =>
+          item.name && item.code
+      )
+      .sort((a: CountryOption, b: CountryOption) =>
+        a.name.localeCompare(b.name)
+      )
+
+    if (options.length === 0) {
+      throw new Error(
+        'Daftar negara kosong atau format data tidak sesuai.'
+      )
+    }
+
+    setDaftarNegara(options)
+  } catch (error) {
+    console.error('Gagal memuat daftar negara:', error)
+
+    setAlamatLookupError(
+      error instanceof Error
+        ? error.message
+        : 'Daftar negara gagal dimuat.'
+    )
+  } finally {
+    setLoadingNegara(false)
   }
+}
+
 
   // Indonesia menggunakan data wilayah administratif lengkap dari wilayah.id.
   const loadIndonesiaProvinces = async () => {
