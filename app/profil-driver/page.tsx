@@ -1,8 +1,11 @@
+
 'use client'
+
 import { useEffect, useState } from 'react'
 
 type WilayahOption = { code: string; name: string }
 type CountryOption = { name: string; code: string }
+
 import { supabase } from '../supabase'
 import { useRouter } from 'next/navigation'
 
@@ -18,7 +21,7 @@ export default function ProfilDriver() {
   const [nomorHp, setNomorHp] = useState('')
   const [avatarUrl, setAvatarUrl] = useState('')
   const [mataUang, setMataUang] = useState('IDR')
-  
+
   // State Alamat
   const [negara, setNegara] = useState('Indonesia')
   const [provinsi, setProvinsi] = useState('')
@@ -42,17 +45,30 @@ export default function ProfilDriver() {
   const [loadingKecamatan, setLoadingKecamatan] = useState(false)
   const [loadingDesa, setLoadingDesa] = useState(false)
   const [alamatLookupError, setAlamatLookupError] = useState('')
-  
+
   // State Verifikasi Dokumen
   const [ktpUrl, setKtpUrl] = useState('')
   const [simUrl, setSimUrl] = useState('')
   const [isVerified, setIsVerified] = useState(false)
   const [uploadingDoc, setUploadingDoc] = useState(false)
 
+  // Label dokumen berdasarkan negara
+  const isIndonesia = negara === 'Indonesia'
+
+  const identityDocumentLabel = isIndonesia
+    ? 'Foto KTP'
+    : 'Identity Document (Passport / National ID / Residence Permit)'
+
+  const drivingDocumentLabel = isIndonesia
+    ? 'Foto SIM A/C'
+    : 'Driving Licence'
+
+  const documentAccept = 'image/jpeg,image/png,image/webp,image/jpg,application/pdf'
+
   // State Daftar Mobil & Bookingan Aktif
   const [cars, setCars] = useState<any[]>([])
   const [activeBookingCars, setActiveBookingCars] = useState<string[]>([])
-  
+
   // State Form Mobil (Tambah/Edit)
   const [showCarForm, setShowCarForm] = useState(false)
   const [editCarId, setEditCarId] = useState<string | null>(null)
@@ -69,73 +85,75 @@ export default function ProfilDriver() {
   const [existingCarPhoto, setExistingCarPhoto] = useState('')
 
   // Memuat daftar negara melalui API Route server TravelGo.
-  
-const loadCountries = async () => {
-  setLoadingNegara(true)
+  const loadCountries = async () => {
+    setLoadingNegara(true)
 
-  try {
-    const response = await fetch('/api/negara', {
-      cache: 'no-store',
-    })
+    try {
+      const response = await fetch('/api/negara', {
+        cache: 'no-store',
+      })
 
-    const data = await response.json()
+      const data = await response.json()
 
-    if (!response.ok) {
-      throw new Error(
-        data?.error || 'Gagal mengambil daftar negara.'
+      if (!response.ok) {
+        throw new Error(data?.error || 'Gagal mengambil daftar negara.')
+      }
+
+      const options: CountryOption[] = (
+        Array.isArray(data) ? data : []
       )
+        .map((item: any) => ({
+          name: item.name || '',
+          code: item.code || '',
+        }))
+        .filter(
+          (item: CountryOption) => item.name && item.code
+        )
+        .sort((a: CountryOption, b: CountryOption) =>
+          a.name.localeCompare(b.name)
+        )
+
+      if (options.length === 0) {
+        throw new Error(
+          'Daftar negara kosong atau format data tidak sesuai.'
+        )
+      }
+
+      setDaftarNegara(options)
+    } catch (error) {
+      console.error('Gagal memuat daftar negara:', error)
+
+      setAlamatLookupError(
+        error instanceof Error
+          ? error.message
+          : 'Daftar negara gagal dimuat.'
+      )
+    } finally {
+      setLoadingNegara(false)
     }
-
-    const options: CountryOption[] = (
-      Array.isArray(data) ? data : []
-    )
-      .map((item: any) => ({
-        name: item.name || '',
-        code: item.code || '',
-      }))
-      .filter(
-        (item: CountryOption) =>
-          item.name && item.code
-      )
-      .sort((a: CountryOption, b: CountryOption) =>
-        a.name.localeCompare(b.name)
-      )
-
-    if (options.length === 0) {
-      throw new Error(
-        'Daftar negara kosong atau format data tidak sesuai.'
-      )
-    }
-
-    setDaftarNegara(options)
-  } catch (error) {
-    console.error('Gagal memuat daftar negara:', error)
-
-    setAlamatLookupError(
-      error instanceof Error
-        ? error.message
-        : 'Daftar negara gagal dimuat.'
-    )
-  } finally {
-    setLoadingNegara(false)
   }
-}
-
 
   // Indonesia menggunakan data wilayah administratif lengkap dari wilayah.id.
   const loadIndonesiaProvinces = async () => {
     setLoadingProvinsi(true)
     setAlamatLookupError('')
+
     try {
       const response = await fetch('/api/wilayah/provinces', {
         cache: 'no-store',
       })
-      if (!response.ok) throw new Error('Gagal mengambil data provinsi Indonesia.')
+
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data provinsi Indonesia.')
+      }
+
       const result = await response.json()
       setDaftarProvinsi(result.data || [])
     } catch (error) {
       console.error(error)
-      setAlamatLookupError('Data provinsi Indonesia gagal dimuat. Silakan coba lagi.')
+      setAlamatLookupError(
+        'Data provinsi Indonesia gagal dimuat. Silakan coba lagi.'
+      )
     } finally {
       setLoadingProvinsi(false)
     }
@@ -143,18 +161,26 @@ const loadCountries = async () => {
 
   const loadIndonesiaRegencies = async (provinceCode: string) => {
     if (!provinceCode) return
+
     setLoadingKabupaten(true)
+
     try {
       const response = await fetch(
         `/api/wilayah/regencies/${encodeURIComponent(provinceCode)}`,
         { cache: 'no-store' }
       )
-      if (!response.ok) throw new Error('Gagal mengambil data kabupaten/kota.')
+
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data kabupaten/kota.')
+      }
+
       const result = await response.json()
       setDaftarKabupaten(result.data || [])
     } catch (error) {
       console.error(error)
-      setAlamatLookupError('Data kabupaten/kota gagal dimuat. Silakan pilih ulang provinsi.')
+      setAlamatLookupError(
+        'Data kabupaten/kota gagal dimuat. Silakan pilih ulang provinsi.'
+      )
     } finally {
       setLoadingKabupaten(false)
     }
@@ -162,18 +188,26 @@ const loadCountries = async () => {
 
   const loadIndonesiaDistricts = async (regencyCode: string) => {
     if (!regencyCode) return
+
     setLoadingKecamatan(true)
+
     try {
       const response = await fetch(
         `/api/wilayah/districts/${encodeURIComponent(regencyCode)}`,
         { cache: 'no-store' }
       )
-      if (!response.ok) throw new Error('Gagal mengambil data kecamatan.')
+
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data kecamatan.')
+      }
+
       const result = await response.json()
       setDaftarKecamatan(result.data || [])
     } catch (error) {
       console.error(error)
-      setAlamatLookupError('Data kecamatan gagal dimuat. Silakan pilih ulang kabupaten/kota.')
+      setAlamatLookupError(
+        'Data kecamatan gagal dimuat. Silakan pilih ulang kabupaten/kota.'
+      )
     } finally {
       setLoadingKecamatan(false)
     }
@@ -181,18 +215,26 @@ const loadCountries = async () => {
 
   const loadIndonesiaVillages = async (districtCode: string) => {
     if (!districtCode) return
+
     setLoadingDesa(true)
+
     try {
       const response = await fetch(
         `/api/wilayah/villages/${encodeURIComponent(districtCode)}`,
         { cache: 'no-store' }
       )
-      if (!response.ok) throw new Error('Gagal mengambil data desa/kelurahan.')
+
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data desa/kelurahan.')
+      }
+
       const result = await response.json()
       setDaftarDesa(result.data || [])
     } catch (error) {
       console.error(error)
-      setAlamatLookupError('Data desa/kelurahan gagal dimuat. Silakan pilih ulang kecamatan.')
+      setAlamatLookupError(
+        'Data desa/kelurahan gagal dimuat. Silakan pilih ulang kecamatan.'
+      )
     } finally {
       setLoadingDesa(false)
     }
@@ -203,54 +245,84 @@ const loadCountries = async () => {
   const loadInternationalStates = async (countryName: string) => {
     setLoadingProvinsi(true)
     setAlamatLookupError('')
+
     try {
-      const response = await fetch('https://countriesnow.space/api/v0.1/countries/states', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ country: countryName }),
-      })
+      const response = await fetch(
+        'https://countriesnow.space/api/v0.1/countries/states',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ country: countryName }),
+        }
+      )
+
       const result = await response.json()
+
       if (!response.ok || result.error) {
-        throw new Error(result.msg || 'Data provinsi/state tidak tersedia.')
+        throw new Error(
+          result.msg || 'Data provinsi/state tidak tersedia.'
+        )
       }
 
-      const options: WilayahOption[] = (result.data?.states || []).map((item: any, index: number) => ({
+      const options: WilayahOption[] = (
+        result.data?.states || []
+      ).map((item: any, index: number) => ({
         code: item.state_code || `${index}-${item.name}`,
         name: item.name,
       }))
+
       setDaftarProvinsi(options)
     } catch (error) {
       console.error(error)
       setDaftarProvinsi([])
-      setAlamatLookupError('Data provinsi/state untuk negara ini belum tersedia dari penyedia data.')
+      setAlamatLookupError(
+        'Data provinsi/state untuk negara ini belum tersedia dari penyedia data.'
+      )
     } finally {
       setLoadingProvinsi(false)
     }
   }
 
-  const loadInternationalCities = async (countryName: string, stateName: string) => {
+  const loadInternationalCities = async (
+    countryName: string,
+    stateName: string
+  ) => {
     setLoadingKabupaten(true)
     setAlamatLookupError('')
+
     try {
-      const response = await fetch('https://countriesnow.space/api/v0.1/countries/state/cities', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ country: countryName, state: stateName }),
-      })
+      const response = await fetch(
+        'https://countriesnow.space/api/v0.1/countries/state/cities',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            country: countryName,
+            state: stateName,
+          }),
+        }
+      )
+
       const result = await response.json()
+
       if (!response.ok || result.error) {
         throw new Error(result.msg || 'Data kota tidak tersedia.')
       }
 
-      const options: WilayahOption[] = (result.data || []).map((name: string, index: number) => ({
+      const options: WilayahOption[] = (
+        result.data || []
+      ).map((name: string, index: number) => ({
         code: `${index}-${name}`,
         name,
       }))
+
       setDaftarKabupaten(options)
     } catch (error) {
       console.error(error)
       setDaftarKabupaten([])
-      setAlamatLookupError('Data kota untuk pilihan wilayah ini belum tersedia.')
+      setAlamatLookupError(
+        'Data kota untuk pilihan wilayah ini belum tersedia.'
+      )
     } finally {
       setLoadingKabupaten(false)
     }
@@ -273,7 +345,10 @@ const loadCountries = async () => {
   }
 
   const handleProvinceChange = (value: string) => {
-    const selected = daftarProvinsi.find((item) => item.name === value)
+    const selected = daftarProvinsi.find(
+      (item) => item.name === value
+    )
+
     setProvinsi(value)
     setKabupaten('')
     setKecamatan('')
@@ -293,7 +368,10 @@ const loadCountries = async () => {
   }
 
   const handleRegencyChange = (value: string) => {
-    const selected = daftarKabupaten.find((item) => item.name === value)
+    const selected = daftarKabupaten.find(
+      (item) => item.name === value
+    )
+
     setKabupaten(value)
     setKecamatan('')
     setDesa('')
@@ -308,13 +386,18 @@ const loadCountries = async () => {
   }
 
   const handleDistrictChange = (value: string) => {
-    const selected = daftarKecamatan.find((item) => item.name === value)
+    const selected = daftarKecamatan.find(
+      (item) => item.name === value
+    )
+
     setKecamatan(value)
     setDesa('')
     setKodeKecamatan(selected?.code || '')
     setDaftarDesa([])
 
-    if (selected?.code) loadIndonesiaVillages(selected.code)
+    if (selected?.code) {
+      loadIndonesiaVillages(selected.code)
+    }
   }
 
   useEffect(() => {
@@ -323,6 +406,7 @@ const loadCountries = async () => {
 
   useEffect(() => {
     if (!negara) return
+
     setDaftarProvinsi([])
     setDaftarKabupaten([])
     setDaftarKecamatan([])
@@ -340,7 +424,7 @@ const loadCountries = async () => {
     return new Intl.NumberFormat('id-ID', {
       style: 'currency',
       currency: mataUang,
-      minimumFractionDigits: 0
+      minimumFractionDigits: 0,
     }).format(amount)
   }
 
@@ -358,68 +442,132 @@ const loadCountries = async () => {
       if (savedCountry === 'Indonesia') {
         const provincesResponse = await fetch('/api/wilayah/provinces')
         const provincesResult = await provincesResponse.json()
-        const provinceOptions: WilayahOption[] = provincesResult.data || []
+        const provinceOptions: WilayahOption[] =
+          provincesResult.data || []
+
         setDaftarProvinsi(provinceOptions)
-        const province = provinceOptions.find((item) => item.name === savedProvince)
+
+        const province = provinceOptions.find(
+          (item) => item.name === savedProvince
+        )
+
         if (!province) return
+
         setKodeProvinsi(province.code)
 
-        const regenciesResponse = await fetch(`/api/wilayah/regencies/${encodeURIComponent(province.code)}`)
+        const regenciesResponse = await fetch(
+          `/api/wilayah/regencies/${encodeURIComponent(province.code)}`
+        )
+
         const regenciesResult = await regenciesResponse.json()
-        const regencyOptions: WilayahOption[] = regenciesResult.data || []
+        const regencyOptions: WilayahOption[] =
+          regenciesResult.data || []
+
         setDaftarKabupaten(regencyOptions)
-        const regency = regencyOptions.find((item) => item.name === savedRegency)
+
+        const regency = regencyOptions.find(
+          (item) => item.name === savedRegency
+        )
+
         if (!regency) return
+
         setKodeKabupaten(regency.code)
 
-        const districtsResponse = await fetch(`/api/wilayah/districts/${encodeURIComponent(regency.code)}`)
+        const districtsResponse = await fetch(
+          `/api/wilayah/districts/${encodeURIComponent(regency.code)}`
+        )
+
         const districtsResult = await districtsResponse.json()
-        const districtOptions: WilayahOption[] = districtsResult.data || []
+        const districtOptions: WilayahOption[] =
+          districtsResult.data || []
+
         setDaftarKecamatan(districtOptions)
-        const district = districtOptions.find((item) => item.name === savedDistrict)
+
+        const district = districtOptions.find(
+          (item) => item.name === savedDistrict
+        )
+
         if (!district) return
+
         setKodeKecamatan(district.code)
 
-        const villagesResponse = await fetch(`/api/wilayah/villages/${encodeURIComponent(district.code)}`)
+        const villagesResponse = await fetch(
+          `/api/wilayah/villages/${encodeURIComponent(district.code)}`
+        )
+
         const villagesResult = await villagesResponse.json()
         setDaftarDesa(villagesResult.data || [])
       } else {
-        const statesResponse = await fetch('https://countriesnow.space/api/v0.1/countries/states', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ country: savedCountry }),
-        })
+        const statesResponse = await fetch(
+          'https://countriesnow.space/api/v0.1/countries/states',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ country: savedCountry }),
+          }
+        )
+
         const statesResult = await statesResponse.json()
-        const stateOptions: WilayahOption[] = (statesResult.data?.states || []).map((item: any, index: number) => ({
+
+        const stateOptions: WilayahOption[] = (
+          statesResult.data?.states || []
+        ).map((item: any, index: number) => ({
           code: item.state_code || `${index}-${item.name}`,
           name: item.name,
         }))
+
         setDaftarProvinsi(stateOptions)
 
         if (savedProvince) {
-          const citiesResponse = await fetch('https://countriesnow.space/api/v0.1/countries/state/cities', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ country: savedCountry, state: savedProvince }),
-          })
+          const citiesResponse = await fetch(
+            'https://countriesnow.space/api/v0.1/countries/state/cities',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                country: savedCountry,
+                state: savedProvince,
+              }),
+            }
+          )
+
           const citiesResult = await citiesResponse.json()
-          setDaftarKabupaten((citiesResult.data || []).map((name: string, index: number) => ({
-            code: `${index}-${name}`,
-            name,
-          })))
+
+          setDaftarKabupaten(
+            (citiesResult.data || []).map(
+              (name: string, index: number) => ({
+                code: `${index}-${name}`,
+                name,
+              })
+            )
+          )
         }
       }
     } catch (error) {
-      console.error('Gagal memuat kembali pilihan alamat tersimpan:', error)
+      console.error(
+        'Gagal memuat kembali pilihan alamat tersimpan:',
+        error
+      )
     }
   }
 
   const fetchData = async () => {
-    const { data: { session } } = await supabase.auth.getSession()
-    if (!session) return router.push('/login')
+    const {
+      data: { session },
+    } = await supabase.auth.getSession()
+
+    if (!session) {
+      return router.push('/login')
+    }
+
     setUser(session.user)
 
-    const { data: profil } = await supabase.from('driver_profiles').select('*').eq('id', session.user.id).single()
+    const { data: profil } = await supabase
+      .from('driver_profiles')
+      .select('*')
+      .eq('id', session.user.id)
+      .single()
+
     if (profil) {
       setNamaLengkap(profil.nama_lengkap || '')
       setNomorHp(profil.nomor_hp || '')
@@ -431,117 +579,284 @@ const loadCountries = async () => {
       setKecamatan(profil.kecamatan || '')
       setDesa(profil.desa || '')
       setAlamatLengkap(profil.alamat_lengkap || '')
-      
+
       // Verifikasi Dokumen
       setKtpUrl(profil.ktp_url || '')
       setSimUrl(profil.sim_url || '')
       setIsVerified(profil.is_verified || false)
+
       restoreSavedAddressOptions(profil)
     }
 
-    const { data: mobil } = await supabase.from('driver_cars').select('*').eq('driver_id', session.user.id).order('created_at', { ascending: true })
-    if (mobil) setCars(mobil)
+    const { data: mobil } = await supabase
+      .from('driver_cars')
+      .select('*')
+      .eq('driver_id', session.user.id)
+      .order('created_at', { ascending: true })
 
-    const { data: bookings } = await supabase.from('bookings').select('car_id').eq('driver_id', session.user.id).in('status', ['pending', 'diterima'])
+    if (mobil) {
+      setCars(mobil)
+    }
+
+    const { data: bookings } = await supabase
+      .from('bookings')
+      .select('car_id')
+      .eq('driver_id', session.user.id)
+      .in('status', ['pending', 'diterima'])
+
     if (bookings) {
-      const activeIds = bookings.map(b => b.car_id).filter(id => id)
+      const activeIds = bookings
+        .map((b) => b.car_id)
+        .filter((id) => id)
+
       setActiveBookingCars(activeIds)
     }
 
     setLoading(false)
   }
 
-  const handleUploadAvatar = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadAvatar = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0]
     if (!file) return
+
+    if (!user) {
+      alert('Silakan login kembali.')
+      return
+    }
+
     setSavingProfile(true)
-    const fileName = `avatar-${user.id}-${Math.random()}.${file.name.split('.').pop()}`
-    await supabase.storage.from('avatars').upload(fileName, file)
-    const { data } = supabase.storage.from('avatars').getPublicUrl(fileName)
-    setAvatarUrl(data.publicUrl)
-    await supabase.from('driver_profiles').update({ avatar_url: data.publicUrl }).eq('id', user.id)
-    setSavingProfile(false)
+
+    try {
+      const fileName = `avatar-${user.id}-${Math.random()}.${file.name
+        .split('.')
+        .pop()}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(fileName, file)
+
+      if (uploadError) {
+        throw uploadError
+      }
+
+      const { data } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(fileName)
+
+      setAvatarUrl(data.publicUrl)
+
+      const { error: updateError } = await supabase
+        .from('driver_profiles')
+        .update({ avatar_url: data.publicUrl })
+        .eq('id', user.id)
+
+      if (updateError) {
+        throw updateError
+      }
+    } catch (error: any) {
+      alert('Gagal upload foto: ' + error.message)
+    } finally {
+      setSavingProfile(false)
+      e.target.value = ''
+    }
   }
 
-  
-const handleUploadDoc = async (
-  e: React.ChangeEvent<HTMLInputElement>,
-  type: 'ktp' | 'sim'
-) => {
-  const file = e.target.files?.[0]
-  if (!file) return
+  // Upload dokumen identitas dan SIM / Driving Licence.
+  const handleUploadDoc = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    type: 'ktp' | 'sim'
+  ) => {
+    const file = e.target.files?.[0]
+    if (!file) return
 
-  setUploadingDoc(true)
+    if (!user) {
+      alert('Silakan login kembali.')
+      e.target.value = ''
+      return
+    }
 
-  const fileName = `doc-${type}-${user.id}-${Date.now()}.${file.name.split('.').pop()}`
+    const allowedTypes = [
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'application/pdf',
+    ]
 
-  const { error } = await supabase.storage
-    .from('documents')
-    .upload(fileName, file)
+    if (!allowedTypes.includes(file.type)) {
+      alert(
+        isIndonesia
+          ? 'Format file harus JPG, PNG, WEBP, atau PDF.'
+          : 'File format must be JPG, PNG, WEBP, or PDF.'
+      )
+      e.target.value = ''
+      return
+    }
 
-  if (error) {
-    alert('Gagal upload: ' + error.message)
-    setUploadingDoc(false)
-    e.target.value = ''
-    return
+    // Batas ukuran file 10 MB.
+    if (file.size > 10 * 1024 * 1024) {
+      alert(
+        isIndonesia
+          ? 'Ukuran file maksimal 10 MB.'
+          : 'Maximum file size is 10 MB.'
+      )
+      e.target.value = ''
+      return
+    }
+
+    setUploadingDoc(true)
+
+    try {
+      const extension = file.name.split('.').pop()?.toLowerCase() || 'file'
+      const fileName = `doc-${type}-${user.id}-${Date.now()}.${extension}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('documents')
+        .upload(fileName, file)
+
+      if (uploadError) {
+        throw uploadError
+      }
+
+      const { data } = supabase.storage
+        .from('documents')
+        .getPublicUrl(fileName)
+
+      const updateData = {
+        [`${type}_url`]: data.publicUrl,
+      }
+
+      const { error: updateError } = await supabase
+        .from('driver_profiles')
+        .update(updateData)
+        .eq('id', user.id)
+
+      if (updateError) {
+        throw updateError
+      }
+
+      if (type === 'ktp') {
+        setKtpUrl(data.publicUrl)
+      }
+
+      if (type === 'sim') {
+        setSimUrl(data.publicUrl)
+      }
+
+      alert(
+        isIndonesia
+          ? `Dokumen ${type.toUpperCase()} berhasil diunggah! Menunggu verifikasi Admin.`
+          : `${type === 'ktp' ? 'Identity document' : 'Driving licence'} uploaded successfully! Waiting for Admin verification.`
+      )
+    } catch (error: any) {
+      alert(
+        (isIndonesia ? 'Gagal upload dokumen: ' : 'Document upload failed: ') +
+          error.message
+      )
+    } finally {
+      setUploadingDoc(false)
+      e.target.value = ''
+    }
   }
 
-  const { data } = supabase.storage
-    .from('documents')
-    .getPublicUrl(fileName)
+  // Menampilkan preview gambar atau tautan PDF.
+  const renderDocumentPreview = (
+    url: string,
+    alt: string
+  ) => {
+    if (!url) return null
 
-  const updateData = {
-    [`${type}_url`]: data.publicUrl,
+    let isPdf = false
+
+    try {
+      const pathname = new URL(url).pathname.toLowerCase()
+      isPdf = pathname.endsWith('.pdf')
+    } catch {
+      isPdf = url.split('?')[0].toLowerCase().endsWith('.pdf')
+    }
+
+    if (isPdf) {
+      return (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-2 flex items-center gap-2 rounded-lg border bg-gray-50 p-3 text-sm font-semibold text-blue-700 hover:bg-blue-50"
+        >
+          📄 {isIndonesia ? 'Lihat dokumen PDF' : 'View PDF document'}
+          <span className="ml-auto">↗</span>
+        </a>
+      )
+    }
+
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        <img
+          src={url}
+          alt={alt}
+          className="mt-2 h-32 w-full rounded-lg border object-contain bg-gray-50"
+        />
+      </a>
+    )
   }
 
-  const { error: updateError } = await supabase
-    .from('driver_profiles')
-    .update(updateData)
-    .eq('id', user.id)
-
-  if (updateError) {
-    alert('Dokumen berhasil diunggah, tetapi gagal menyimpan URL: ' + updateError.message)
-    setUploadingDoc(false)
-    e.target.value = ''
-    return
-  }
-
-  if (type === 'ktp') setKtpUrl(data.publicUrl)
-  if (type === 'sim') setSimUrl(data.publicUrl)
-
-  alert(`Dokumen ${type.toUpperCase()} berhasil diunggah! Menunggu verifikasi Admin.`)
-
-  setUploadingDoc(false)
-  e.target.value = ''
-}
-
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
+  const handleSaveProfile = async (
+    e: React.FormEvent
+  ) => {
     e.preventDefault()
+
+    if (!user) {
+      alert('Silakan login kembali.')
+      return
+    }
+
     setSavingProfile(true)
-    await supabase.from('driver_profiles').upsert({
-      id: user.id,
-      nama_lengkap: namaLengkap,
-      nomor_hp: nomorHp,
-      avatar_url: avatarUrl,
-      mata_uang: mataUang,
-      negara: negara,
-      provinsi: provinsi,
-      kabupaten_kota: kabupaten,
-      kecamatan: kecamatan,
-      desa: desa,
-      alamat_lengkap: alamatLengkap
-    })
-    setPesan('Profil dan Alamat berhasil disimpan!')
-    setSavingProfile(false)
+
+    try {
+      const { error } = await supabase
+        .from('driver_profiles')
+        .upsert({
+          id: user.id,
+          nama_lengkap: namaLengkap,
+          nomor_hp: nomorHp,
+          avatar_url: avatarUrl,
+          mata_uang: mataUang,
+          negara: negara,
+          provinsi: provinsi,
+          kabupaten_kota: kabupaten,
+          kecamatan: kecamatan,
+          desa: desa,
+          alamat_lengkap: alamatLengkap,
+        })
+
+      if (error) {
+        throw error
+      }
+
+      setPesan('Profil dan Alamat berhasil disimpan!')
+    } catch (error: any) {
+      alert('Gagal menyimpan profil: ' + error.message)
+    } finally {
+      setSavingProfile(false)
+    }
   }
 
   // --- FUNGSI CRUD MOBIL ---
   const resetCarForm = () => {
     setShowCarForm(false)
     setEditCarId(null)
-    setCarName(''); setCarPlate(''); setCarPrice8(''); setCarPrice12(''); setCarPriceDaily(''); setCarPriceExtra('');
-    setCarSeat('4'); setCarBagasi(''); setCarFasilitas(''); setCarPhoto(null); setExistingCarPhoto('');
+    setCarName('')
+    setCarPlate('')
+    setCarPrice8('')
+    setCarPrice12('')
+    setCarPriceDaily('')
+    setCarPriceExtra('')
+    setCarSeat('4')
+    setCarBagasi('')
+    setCarFasilitas('')
+    setCarPhoto(null)
+    setExistingCarPhoto('')
   }
 
   const handleEditClick = (car: any) => {
@@ -561,21 +876,51 @@ const handleUploadDoc = async (
   }
 
   const handleDeleteCar = async (id: string) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus mobil ini?')) return
-    const { error } = await supabase.from('driver_cars').delete().eq('id', id)
-    if (error) alert(error.message)
-    else fetchData()
+    if (!confirm('Apakah Anda yakin ingin menghapus mobil ini?')) {
+      return
+    }
+
+    const { error } = await supabase
+      .from('driver_cars')
+      .delete()
+      .eq('id', id)
+
+    if (error) {
+      alert(error.message)
+    } else {
+      fetchData()
+    }
   }
 
-  const handleSaveCar = async (e: React.FormEvent) => {
+  const handleSaveCar = async (
+    e: React.FormEvent
+  ) => {
     e.preventDefault()
+
+    if (!user) {
+      alert('Silakan login kembali.')
+      return
+    }
+
     let fotoUrl = existingCarPhoto
-    
+
     if (carPhoto) {
-      const fileName = `car-${user.id}-${Math.random()}.${carPhoto.name.split('.').pop()}`
-      const { error: uploadError } = await supabase.storage.from('cars').upload(fileName, carPhoto)
-      if (uploadError) return alert('Gagal upload foto: ' + uploadError.message)
-      const { data } = await supabase.storage.from('cars').getPublicUrl(fileName)
+      const fileName = `car-${user.id}-${Math.random()}.${carPhoto.name
+        .split('.')
+        .pop()}`
+
+      const { error: uploadError } = await supabase.storage
+        .from('cars')
+        .upload(fileName, carPhoto)
+
+      if (uploadError) {
+        return alert('Gagal upload foto: ' + uploadError.message)
+      }
+
+      const { data } = supabase.storage
+        .from('cars')
+        .getPublicUrl(fileName)
+
       fotoUrl = data.publicUrl
     }
 
@@ -590,67 +935,143 @@ const handleUploadDoc = async (
       harga_per_jam_lebih: parseInt(carPriceExtra),
       kapasitas_seat: parseInt(carSeat),
       kapasitas_bagasi: carBagasi,
-      fasilitas: carFasilitas
+      fasilitas: carFasilitas,
     }
 
     let error
+
     if (editCarId) {
-      const { error: err } = await supabase.from('driver_cars').update(carData).eq('id', editCarId)
+      const { error: err } = await supabase
+        .from('driver_cars')
+        .update(carData)
+        .eq('id', editCarId)
+
       error = err
     } else {
-      const { error: err } = await supabase.from('driver_cars').insert(carData)
+      const { error: err } = await supabase
+        .from('driver_cars')
+        .insert(carData)
+
       error = err
     }
 
-    if (error) alert(error.message)
-    else {
-      alert(editCarId ? 'Mobil berhasil diubah!' : 'Mobil berhasil ditambahkan!')
+    if (error) {
+      alert(error.message)
+    } else {
+      alert(
+        editCarId
+          ? 'Mobil berhasil diubah!'
+          : 'Mobil berhasil ditambahkan!'
+      )
+
       resetCarForm()
       fetchData()
     }
   }
 
-  if (loading) return <div className="p-10 text-center">Memuat profil...</div>
+  if (loading) {
+    return (
+      <div className="p-10 text-center">
+        Memuat profil...
+      </div>
+    )
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 p-6 md:p-10 text-black">
       <div className="max-w-4xl mx-auto space-y-8">
-        
+
         <div className="flex justify-between items-center">
-          <h1 className="text-3xl font-extrabold">Kelola Profil & Armada</h1>
-          <button onClick={() => router.push('/')} className="bg-gray-800 text-white px-4 py-2 rounded-lg">Kembali</button>
+          <h1 className="text-3xl font-extrabold">
+            Kelola Profil & Armada
+          </h1>
+
+          <button
+            onClick={() => router.push('/')}
+            className="bg-gray-800 text-white px-4 py-2 rounded-lg"
+          >
+            Kembali
+          </button>
         </div>
 
         {/* SECTION 1: PROFIL & ALAMAT */}
         <div className="bg-white p-6 rounded-2xl shadow-sm border">
-          <h2 className="text-xl font-bold mb-4">1. Profil Driver & Alamat</h2>
-          <form onSubmit={handleSaveProfile} className="space-y-6">
-            
+          <h2 className="text-xl font-bold mb-4">
+            1. Profil Driver & Alamat
+          </h2>
+
+          <form
+            onSubmit={handleSaveProfile}
+            className="space-y-6"
+          >
+
             <div className="flex items-center gap-4 border-b pb-4">
               <div className="w-24 h-24 rounded-full bg-gray-200 overflow-hidden flex items-center justify-center border">
-                {avatarUrl ? <img src={avatarUrl} className="w-full h-full object-cover" /> : <span className="text-4xl">👤</span>}
+                {avatarUrl ? (
+                  <img
+                    src={avatarUrl}
+                    className="w-full h-full object-cover"
+                    alt="Foto profil"
+                  />
+                ) : (
+                  <span className="text-4xl">👤</span>
+                )}
               </div>
+
               <div>
                 <label className="cursor-pointer bg-blue-50 text-blue-600 px-4 py-2 rounded-lg font-semibold hover:bg-blue-100 transition">
                   Upload Foto Wajah
-                  <input type="file" accept="image/*" className="hidden" onChange={handleUploadAvatar} disabled={savingProfile} />
+
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleUploadAvatar}
+                    disabled={savingProfile}
+                  />
                 </label>
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-sm font-medium mb-1">Nama Lengkap</label>
-                <input type="text" value={namaLengkap} onChange={(e) => setNamaLengkap(e.target.value)} required className="w-full border p-2 rounded" />
+                <label className="block text-sm font-medium mb-1">
+                  Nama Lengkap
+                </label>
+
+                <input
+                  type="text"
+                  value={namaLengkap}
+                  onChange={(e) => setNamaLengkap(e.target.value)}
+                  required
+                  className="w-full border p-2 rounded"
+                />
               </div>
+
               <div>
-                <label className="block text-sm font-medium mb-1">Nomor HP</label>
-                <input type="text" value={nomorHp} onChange={(e) => setNomorHp(e.target.value)} required className="w-full border p-2 rounded" />
+                <label className="block text-sm font-medium mb-1">
+                  Nomor HP
+                </label>
+
+                <input
+                  type="text"
+                  value={nomorHp}
+                  onChange={(e) => setNomorHp(e.target.value)}
+                  required
+                  className="w-full border p-2 rounded"
+                />
               </div>
-              
+
               <div>
-                <label className="block text-sm font-medium mb-1">Mata Uang</label>
-                <select value={mataUang} onChange={(e) => setMataUang(e.target.value)} className="w-full border p-2 rounded bg-white">
+                <label className="block text-sm font-medium mb-1">
+                  Mata Uang
+                </label>
+
+                <select
+                  value={mataUang}
+                  onChange={(e) => setMataUang(e.target.value)}
+                  className="w-full border p-2 rounded bg-white"
+                >
                   <option value="IDR">IDR (Rupiah Indonesia)</option>
                   <option value="USD">USD (Dolar Amerika)</option>
                   <option value="MYR">MYR (Ringgit Malaysia)</option>
@@ -663,10 +1084,16 @@ const handleUploadDoc = async (
 
             {/* BAGIAN ALAMAT LENGKAP */}
             <div className="bg-gray-50 p-4 rounded-xl border border-gray-200">
-              <h3 className="font-bold text-gray-700 mb-3">Alamat Domisili (Saat Ini)</h3>
+              <h3 className="font-bold text-gray-700 mb-3">
+                Alamat Domisili (Saat Ini)
+              </h3>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium mb-1">Negara</label>
+                  <label className="block text-sm font-medium mb-1">
+                    Negara
+                  </label>
+
                   <select
                     value={negara}
                     onChange={(e) => handleCountryChange(e.target.value)}
@@ -674,100 +1101,174 @@ const handleUploadDoc = async (
                     className="w-full border p-2 rounded bg-white"
                     disabled={loadingNegara}
                   >
-                    <option value="">{loadingNegara ? 'Memuat negara...' : 'Pilih negara'}</option>
+                    <option value="">
+                      {loadingNegara
+                        ? 'Memuat negara...'
+                        : 'Pilih negara'}
+                    </option>
+
                     {daftarNegara.map((item) => (
-                      <option key={item.code} value={item.name}>{item.name}</option>
+                      <option
+                        key={item.code}
+                        value={item.name}
+                      >
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    {negara === 'Indonesia' ? 'Provinsi' : 'Provinsi / State'}
+                    {negara === 'Indonesia'
+                      ? 'Provinsi'
+                      : 'Provinsi / State'}
                   </label>
+
                   <select
                     value={provinsi}
                     onChange={(e) => handleProvinceChange(e.target.value)}
                     required
-                    disabled={!negara || loadingProvinsi || daftarProvinsi.length === 0}
+                    disabled={
+                      !negara ||
+                      loadingProvinsi ||
+                      daftarProvinsi.length === 0
+                    }
                     className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
                   >
                     <option value="">
-                      {loadingProvinsi ? 'Memuat provinsi...' : 'Pilih provinsi / state'}
+                      {loadingProvinsi
+                        ? 'Memuat provinsi...'
+                        : 'Pilih provinsi / state'}
                     </option>
+
                     {daftarProvinsi.map((item) => (
-                      <option key={item.code} value={item.name}>{item.name}</option>
+                      <option
+                        key={item.code}
+                        value={item.name}
+                      >
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    {negara === 'Indonesia' ? 'Kabupaten / Kota' : 'Kota'}
+                    {negara === 'Indonesia'
+                      ? 'Kabupaten / Kota'
+                      : 'Kota'}
                   </label>
+
                   <select
                     value={kabupaten}
                     onChange={(e) => handleRegencyChange(e.target.value)}
                     required
-                    disabled={!provinsi || loadingKabupaten || daftarKabupaten.length === 0}
+                    disabled={
+                      !provinsi ||
+                      loadingKabupaten ||
+                      daftarKabupaten.length === 0
+                    }
                     className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
                   >
                     <option value="">
-                      {loadingKabupaten ? 'Memuat kabupaten/kota...' : 'Pilih kabupaten / kota'}
+                      {loadingKabupaten
+                        ? 'Memuat kabupaten/kota...'
+                        : 'Pilih kabupaten / kota'}
                     </option>
+
                     {daftarKabupaten.map((item) => (
-                      <option key={item.code} value={item.name}>{item.name}</option>
+                      <option
+                        key={item.code}
+                        value={item.name}
+                      >
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    {negara === 'Indonesia' ? 'Kecamatan' : 'District'}
+                    {negara === 'Indonesia'
+                      ? 'Kecamatan'
+                      : 'District'}
                   </label>
+
                   <select
                     value={kecamatan}
                     onChange={(e) => handleDistrictChange(e.target.value)}
                     required={negara === 'Indonesia'}
-                    disabled={negara !== 'Indonesia' || !kabupaten || loadingKecamatan || daftarKecamatan.length === 0}
+                    disabled={
+                      negara !== 'Indonesia' ||
+                      !kabupaten ||
+                      loadingKecamatan ||
+                      daftarKecamatan.length === 0
+                    }
                     className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
                   >
                     <option value="">
                       {negara !== 'Indonesia'
                         ? 'Data district tidak tersedia untuk semua negara'
-                        : loadingKecamatan ? 'Memuat kecamatan...' : 'Pilih kecamatan'}
+                        : loadingKecamatan
+                          ? 'Memuat kecamatan...'
+                          : 'Pilih kecamatan'}
                     </option>
+
                     {daftarKecamatan.map((item) => (
-                      <option key={item.code} value={item.name}>{item.name}</option>
+                      <option
+                        key={item.code}
+                        value={item.name}
+                      >
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-sm font-medium mb-1">
-                    {negara === 'Indonesia' ? 'Desa / Kelurahan' : 'Locality'}
+                    {negara === 'Indonesia'
+                      ? 'Desa / Kelurahan'
+                      : 'Locality'}
                   </label>
+
                   <select
                     value={desa}
                     onChange={(e) => setDesa(e.target.value)}
                     required={negara === 'Indonesia'}
-                    disabled={negara !== 'Indonesia' || !kecamatan || loadingDesa || daftarDesa.length === 0}
+                    disabled={
+                      negara !== 'Indonesia' ||
+                      !kecamatan ||
+                      loadingDesa ||
+                      daftarDesa.length === 0
+                    }
                     className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
                   >
                     <option value="">
                       {negara !== 'Indonesia'
                         ? 'Data desa/locality bergantung negara'
-                        : loadingDesa ? 'Memuat desa/kelurahan...' : 'Pilih desa / kelurahan'}
+                        : loadingDesa
+                          ? 'Memuat desa/kelurahan...'
+                          : 'Pilih desa / kelurahan'}
                     </option>
+
                     {daftarDesa.map((item) => (
-                      <option key={item.code} value={item.name}>{item.name}</option>
+                      <option
+                        key={item.code}
+                        value={item.name}
+                      >
+                        {item.name}
+                      </option>
                     ))}
                   </select>
                 </div>
               </div>
 
               {alamatLookupError && (
-                <p className="mt-3 text-sm text-red-600">{alamatLookupError}</p>
+                <p className="mt-3 text-sm text-red-600">
+                  {alamatLookupError}
+                </p>
               )}
 
               {negara !== 'Indonesia' && (
@@ -777,55 +1278,160 @@ const handleUploadDoc = async (
               )}
 
               <div className="mt-4">
-                <label className="block text-sm font-medium mb-1">Alamat Lengkap (Jalan, RT/RW, Patokan)</label>
-                <textarea value={alamatLengkap} onChange={(e) => setAlamatLengkap(e.target.value)} required placeholder="Cth: Jl. Ir. H. Juanda No. 100, RT 01/RW 02, Dekat Kampus ITB" className="w-full border p-2 rounded h-20" />
+                <label className="block text-sm font-medium mb-1">
+                  Alamat Lengkap (Jalan, RT/RW, Patokan)
+                </label>
+
+                <textarea
+                  value={alamatLengkap}
+                  onChange={(e) => setAlamatLengkap(e.target.value)}
+                  required
+                  placeholder="Cth: Jl. Ir. H. Juanda No. 100, RT 01/RW 02, Dekat Kampus ITB"
+                  className="w-full border p-2 rounded h-20"
+                />
               </div>
             </div>
 
             {/* BAGIAN VERIFIKASI DOKUMEN */}
             <div className="bg-yellow-50 p-4 rounded-xl border border-yellow-200 mt-4">
-              <h3 className="font-bold text-gray-700 mb-3 flex items-center gap-2">
-                📄 Verifikasi Dokumen
+              <h3 className="font-bold text-gray-700 mb-3 flex items-center gap-2 flex-wrap">
+                📄 {isIndonesia
+                  ? 'Verifikasi Dokumen'
+                  : 'Document Verification'}
+
                 {isVerified ? (
-                  <span className="bg-green-100 text-green-700 text-xs px-2 py-1 rounded">✔️ Terverifikasi</span>
+                  <span className="bg-green-100 text-green-700 text-xs px-2 py-1 rounded">
+                    ✔️ {isIndonesia ? 'Terverifikasi' : 'Verified'}
+                  </span>
                 ) : (
-                  <span className="bg-red-100 text-red-700 text-xs px-2 py-1 rounded">❌ Belum Terverifikasi</span>
+                  <span className="bg-red-100 text-red-700 text-xs px-2 py-1 rounded">
+                    ❌ {isIndonesia ? 'Belum Terverifikasi' : 'Not Verified'}
+                  </span>
                 )}
               </h3>
-              
+
+              <p className="text-sm text-gray-600 mb-4">
+                {isIndonesia
+                  ? 'Silakan unggah dokumen identitas dan surat izin mengemudi Anda.'
+                  : 'Please upload your identity document and valid driving licence.'}
+              </p>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* KTP */}
+
+                {/* DOKUMEN IDENTITAS */}
                 <div className="bg-white p-3 rounded-lg border">
-                  <p className="text-sm font-bold mb-2">Foto KTP</p>
-                  <input type="file" accept="image/*" onChange={(e) => handleUploadDoc(e, 'ktp')} disabled={uploadingDoc} className="w-full text-xs mb-2" />
-                  {ktpUrl && <img src={ktpUrl} alt="KTP" className="w-full h-24 object-cover rounded border" />}
+                  <p className="text-sm font-bold mb-2">
+                    {identityDocumentLabel}
+                  </p>
+
+                  <p className="text-xs text-gray-500 mb-2">
+                    {isIndonesia
+                      ? 'Unggah foto KTP yang jelas.'
+                      : 'Upload a clear passport, national ID, or residence permit.'}
+                  </p>
+
+                  <input
+                    type="file"
+                    accept={documentAccept}
+                    onChange={(e) => handleUploadDoc(e, 'ktp')}
+                    disabled={uploadingDoc}
+                    className="w-full text-xs mb-2"
+                  />
+
+                  {renderDocumentPreview(
+                    ktpUrl,
+                    isIndonesia ? 'KTP Driver' : 'Identity Document'
+                  )}
+
+                  {ktpUrl && (
+                    <p className="text-xs text-green-600 mt-2">
+                      ✔️ {isIndonesia ? 'Dokumen sudah diunggah' : 'Document uploaded'}
+                    </p>
+                  )}
                 </div>
-                
-                {/* SIM */}
+
+                {/* SIM / DRIVING LICENCE */}
                 <div className="bg-white p-3 rounded-lg border">
-                  <p className="text-sm font-bold mb-2">Foto SIM A/C</p>
-                  <input type="file" accept="image/*" onChange={(e) => handleUploadDoc(e, 'sim')} disabled={uploadingDoc} className="w-full text-xs mb-2" />
-                  {simUrl && <img src={simUrl} alt="SIM" className="w-full h-24 object-cover rounded border" />}
+                  <p className="text-sm font-bold mb-2">
+                    {drivingDocumentLabel}
+                  </p>
+
+                  <p className="text-xs text-gray-500 mb-2">
+                    {isIndonesia
+                      ? 'Unggah foto SIM yang masih berlaku.'
+                      : 'Upload a clear and valid driving licence.'}
+                  </p>
+
+                  <input
+                    type="file"
+                    accept={documentAccept}
+                    onChange={(e) => handleUploadDoc(e, 'sim')}
+                    disabled={uploadingDoc}
+                    className="w-full text-xs mb-2"
+                  />
+
+                  {renderDocumentPreview(
+                    simUrl,
+                    isIndonesia ? 'SIM Driver' : 'Driving Licence'
+                  )}
+
+                  {simUrl && (
+                    <p className="text-xs text-green-600 mt-2">
+                      ✔️ {isIndonesia ? 'Dokumen sudah diunggah' : 'Document uploaded'}
+                    </p>
+                  )}
                 </div>
-                
-                
+
               </div>
-              <p className="text-xs text-gray-500 mt-2">*Pastikan foto terlihat jelas. Verifikasi akan dilakukan oleh Admin.</p>
+
+              <p className="text-xs text-gray-500 mt-3">
+                {isIndonesia
+                  ? '*Format file: JPG, PNG, WEBP, atau PDF. Maksimal 10 MB. Pastikan dokumen terlihat jelas. Verifikasi dilakukan oleh Admin.'
+                  : '*Accepted formats: JPG, PNG, WEBP, or PDF. Maximum 10 MB. Make sure your documents are clearly visible. Verification is performed by Admin.'}
+              </p>
+
+              {uploadingDoc && (
+                <p className="text-sm text-blue-600 mt-2">
+                  {isIndonesia
+                    ? 'Sedang mengunggah dokumen...'
+                    : 'Uploading document...'}
+                </p>
+              )}
             </div>
 
-            <button type="submit" disabled={savingProfile} className="bg-blue-600 text-white py-2 px-6 rounded-lg font-bold">
-              {savingProfile ? 'Menyimpan...' : 'Simpan Profil & Alamat'}
+            <button
+              type="submit"
+              disabled={savingProfile}
+              className="bg-blue-600 text-white py-2 px-6 rounded-lg font-bold disabled:opacity-50"
+            >
+              {savingProfile
+                ? 'Menyimpan...'
+                : 'Simpan Profil & Alamat'}
             </button>
-            {pesan && <p className="text-sm text-green-600">{pesan}</p>}
+
+            {pesan && (
+              <p className="text-sm text-green-600">
+                {pesan}
+              </p>
+            )}
           </form>
         </div>
 
-        {/* SECTION 2: ARMADA MOBIL (Sama seperti sebelumnya) */}
+        {/* SECTION 2: ARMADA MOBIL */}
         <div className="bg-white p-6 rounded-2xl shadow-sm border">
           <div className="flex justify-between items-center mb-6">
-            <h2 className="text-xl font-bold">2. Daftar Mobil Anda ({cars.length})</h2>
+            <h2 className="text-xl font-bold">
+              2. Daftar Mobil Anda ({cars.length})
+            </h2>
+
             {!showCarForm && (
-              <button onClick={() => { resetCarForm(); setShowCarForm(true); }} className="bg-green-600 text-white px-4 py-2 rounded-lg font-bold">
+              <button
+                onClick={() => {
+                  resetCarForm()
+                  setShowCarForm(true)
+                }}
+                className="bg-green-600 text-white px-4 py-2 rounded-lg font-bold"
+              >
                 + Tambah Mobil
               </button>
             )}
@@ -833,105 +1439,276 @@ const handleUploadDoc = async (
 
           {showCarForm && (
             <div className="bg-gray-50 p-6 rounded-xl border border-blue-200 mb-8">
-              <h3 className="font-bold text-lg mb-4 text-blue-800">{editCarId ? 'Edit Data Mobil' : 'Tambah Mobil Baru'}</h3>
-              <form onSubmit={handleSaveCar} className="space-y-4">
-                
+              <h3 className="font-bold text-lg mb-4 text-blue-800">
+                {editCarId
+                  ? 'Edit Data Mobil'
+                  : 'Tambah Mobil Baru'}
+              </h3>
+
+              <form
+                onSubmit={handleSaveCar}
+                className="space-y-4"
+              >
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium mb-1">Nama Mobil / Tipe</label>
-                    <input type="text" placeholder="Cth: Toyota Avanza 2022" value={carName} onChange={e => setCarName(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Nama Mobil / Tipe
+                    </label>
+
+                    <input
+                      type="text"
+                      placeholder="Cth: Toyota Avanza 2022"
+                      value={carName}
+                      onChange={(e) => setCarName(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Plat Nomor</label>
-                    <input type="text" placeholder="Cth: B 1234 XYZ" value={carPlate} onChange={e => setCarPlate(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Plat Nomor
+                    </label>
+
+                    <input
+                      type="text"
+                      placeholder="Cth: B 1234 XYZ"
+                      value={carPlate}
+                      onChange={(e) => setCarPlate(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Kapasitas Kursi (Seat)</label>
-                    <input type="number" placeholder="Cth: 6" value={carSeat} onChange={e => setCarSeat(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Kapasitas Kursi (Seat)
+                    </label>
+
+                    <input
+                      type="number"
+                      placeholder="Cth: 6"
+                      value={carSeat}
+                      onChange={(e) => setCarSeat(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Kapasitas Bagasi</label>
-                    <input type="text" placeholder="Cth: Maksimal 3 Koper / 50KG" value={carBagasi} onChange={e => setCarBagasi(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Kapasitas Bagasi
+                    </label>
+
+                    <input
+                      type="text"
+                      placeholder="Cth: Maksimal 3 Koper / 50KG"
+                      value={carBagasi}
+                      onChange={(e) => setCarBagasi(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium mb-1">Harga Paket 8 Jam ({mataUang})</label>
-                    <input type="number" placeholder="Cth: 500000" value={carPrice8} onChange={e => setCarPrice8(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Harga Paket 8 Jam ({mataUang})
+                    </label>
+
+                    <input
+                      type="number"
+                      placeholder="Cth: 500000"
+                      value={carPrice8}
+                      onChange={(e) => setCarPrice8(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Harga Paket 12 Jam ({mataUang})</label>
-                    <input type="number" placeholder="Cth: 700000" value={carPrice12} onChange={e => setCarPrice12(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Harga Paket 12 Jam ({mataUang})
+                    </label>
+
+                    <input
+                      type="number"
+                      placeholder="Cth: 700000"
+                      value={carPrice12}
+                      onChange={(e) => setCarPrice12(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Harga Paket Harian (24 Jam) - {mataUang}</label>
-                    <input type="number" placeholder="Cth: 1000000" value={carPriceDaily} onChange={e => setCarPriceDaily(e.target.value)} className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Harga Paket Harian (24 Jam) - {mataUang}
+                    </label>
+
+                    <input
+                      type="number"
+                      placeholder="Cth: 1000000"
+                      value={carPriceDaily}
+                      onChange={(e) => setCarPriceDaily(e.target.value)}
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
+
                   <div>
-                    <label className="block text-sm font-medium mb-1">Biaya Kelebihan / Jam ({mataUang})</label>
-                    <input type="number" placeholder="Cth: 50000" value={carPriceExtra} onChange={e => setCarPriceExtra(e.target.value)} required className="w-full border p-2 rounded" />
+                    <label className="block text-sm font-medium mb-1">
+                      Biaya Kelebihan / Jam ({mataUang})
+                    </label>
+
+                    <input
+                      type="number"
+                      placeholder="Cth: 50000"
+                      value={carPriceExtra}
+                      onChange={(e) => setCarPriceExtra(e.target.value)}
+                      required
+                      className="w-full border p-2 rounded"
+                    />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium mb-1">Fasilitas Mobil (Pisahkan dengan koma)</label>
-                  <textarea placeholder="Cth: AC, Audio, Driver Ramah, BBM Termasuk" value={carFasilitas} onChange={e => setCarFasilitas(e.target.value)} required className="w-full border p-2 rounded" rows={2} />
+                  <label className="block text-sm font-medium mb-1">
+                    Fasilitas Mobil (Pisahkan dengan koma)
+                  </label>
+
+                  <textarea
+                    placeholder="Cth: AC, Audio, Driver Ramah, BBM Termasuk"
+                    value={carFasilitas}
+                    onChange={(e) => setCarFasilitas(e.target.value)}
+                    required
+                    className="w-full border p-2 rounded"
+                    rows={2}
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium mb-1">Foto Mobil {editCarId && '(Biarkan kosong jika tidak ingin ganti foto)'}</label>
-                  <input type="file" accept="image/*" onChange={(e) => setCarPhoto(e.target.files?.[0] || null)} className="w-full border p-2 rounded bg-white" />
+                  <label className="block text-sm font-medium mb-1">
+                    Foto Mobil {editCarId && '(Biarkan kosong jika tidak ingin ganti foto)'}
+                  </label>
+
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      setCarPhoto(e.target.files?.[0] || null)
+                    }
+                    className="w-full border p-2 rounded bg-white"
+                  />
                 </div>
 
                 <div className="flex gap-2 mt-4">
-                  <button type="submit" className="bg-blue-600 text-white px-6 py-2 rounded-lg font-bold">
-                    {editCarId ? 'Simpan Perubahan' : 'Tambah Mobil'}
+                  <button
+                    type="submit"
+                    className="bg-blue-600 text-white px-6 py-2 rounded-lg font-bold"
+                  >
+                    {editCarId
+                      ? 'Simpan Perubahan'
+                      : 'Tambah Mobil'}
                   </button>
-                  <button type="button" onClick={resetCarForm} className="bg-gray-300 text-gray-800 px-6 py-2 rounded-lg font-bold">Batal</button>
+
+                  <button
+                    type="button"
+                    onClick={resetCarForm}
+                    className="bg-gray-300 text-gray-800 px-6 py-2 rounded-lg font-bold"
+                  >
+                    Batal
+                  </button>
                 </div>
               </form>
             </div>
           )}
 
           <div className="space-y-4">
-            {cars.map(car => {
-              const isBooked = activeBookingCars.includes(car.id);
-              
+            {cars.map((car) => {
+              const isBooked = activeBookingCars.includes(car.id)
+
               return (
-                <div key={car.id} className={`border p-4 rounded-xl flex flex-col md:flex-row gap-4 ${isBooked ? 'bg-gray-50 border-gray-200' : 'bg-white'}`}>
+                <div
+                  key={car.id}
+                  className={`border p-4 rounded-xl flex flex-col md:flex-row gap-4 ${
+                    isBooked
+                      ? 'bg-gray-50 border-gray-200'
+                      : 'bg-white'
+                  }`}
+                >
                   <div className="w-full md:w-48 h-32 bg-gray-100 rounded-lg overflow-hidden flex-shrink-0">
-                    {car.foto_url ? <img src={car.foto_url} alt={car.nama_mobil} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-4xl">🚗</div>}
+                    {car.foto_url ? (
+                      <img
+                        src={car.foto_url}
+                        alt={car.nama_mobil}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-4xl">
+                        🚗
+                      </div>
+                    )}
                   </div>
-                  
+
                   <div className="flex-grow">
                     <div className="flex justify-between items-start">
                       <div>
-                        <h3 className="font-bold text-lg">{car.nama_mobil} ({car.plat_nomor})</h3>
-                        <p className="text-sm text-gray-600 mt-1">👥 {car.kapasitas_seat} Kursi | 🧳 {car.kapasitas_bagasi}</p>
+                        <h3 className="font-bold text-lg">
+                          {car.nama_mobil} ({car.plat_nomor})
+                        </h3>
+
+                        <p className="text-sm text-gray-600 mt-1">
+                          👥 {car.kapasitas_seat} Kursi | 🧳 {car.kapasitas_bagasi}
+                        </p>
                       </div>
-                      
+
                       {!isBooked ? (
                         <div className="flex gap-2">
-                          <button onClick={() => handleEditClick(car)} className="text-sm bg-yellow-100 text-yellow-700 px-3 py-1 rounded">Edit</button>
-                          <button onClick={() => handleDeleteCar(car.id)} className="text-sm bg-red-100 text-red-700 px-3 py-1 rounded">Hapus</button>
+                          <button
+                            onClick={() => handleEditClick(car)}
+                            className="text-sm bg-yellow-100 text-yellow-700 px-3 py-1 rounded"
+                          >
+                            Edit
+                          </button>
+
+                          <button
+                            onClick={() => handleDeleteCar(car.id)}
+                            className="text-sm bg-red-100 text-red-700 px-3 py-1 rounded"
+                          >
+                            Hapus
+                          </button>
                         </div>
                       ) : (
-                        <span className="text-xs bg-red-100 text-red-600 px-2 py-1 rounded font-bold">🔒 Sedang Dibooking</span>
+                        <span className="text-xs bg-red-100 text-red-600 px-2 py-1 rounded font-bold">
+                          🔒 Sedang Dibooking
+                        </span>
                       )}
                     </div>
 
                     <div className="bg-blue-50/50 p-2 rounded mt-2 text-sm text-gray-700">
                       <strong>Fasilitas:</strong> {car.fasilitas || '-'}
                     </div>
-                    
+
                     <div className="text-sm text-gray-800 mt-2 flex flex-wrap gap-x-4">
-                      <span>8 Jam: <strong>{formatCurrency(car.harga_paket_8jam)}</strong></span>
-                      <span>12 Jam: <strong>{formatCurrency(car.harga_paket_12jam)}</strong></span>
+                      <span>
+                        8 Jam: <strong>{formatCurrency(car.harga_paket_8jam)}</strong>
+                      </span>
+
+                      <span>
+                        12 Jam: <strong>{formatCurrency(car.harga_paket_12jam)}</strong>
+                      </span>
+
                       {car.harga_paket_harian > 0 && (
-                        <span className="text-green-600">Harian: <strong>{formatCurrency(car.harga_paket_harian)}</strong></span>
+                        <span className="text-green-600">
+                          Harian: <strong>{formatCurrency(car.harga_paket_harian)}</strong>
+                        </span>
                       )}
-                      <span className="text-orange-600">Kelebihan: <strong>{formatCurrency(car.harga_per_jam_lebih)}/jam</strong></span>
+
+                      <span className="text-orange-600">
+                        Kelebihan: <strong>{formatCurrency(car.harga_per_jam_lebih)}/jam</strong>
+                      </span>
                     </div>
                   </div>
                 </div>
