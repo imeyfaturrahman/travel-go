@@ -102,7 +102,7 @@ export default function ProfilDriver() {
     setLoadingProvinsi(true)
     setAlamatLookupError('')
     try {
-      const response = await fetch('https://wilayah.id/api/provinces.json', {
+      const response = await fetch('/api/wilayah/provinces', {
         cache: 'no-store',
       })
       if (!response.ok) throw new Error('Gagal mengambil data provinsi Indonesia.')
@@ -121,7 +121,7 @@ export default function ProfilDriver() {
     setLoadingKabupaten(true)
     try {
       const response = await fetch(
-        `https://wilayah.id/api/regencies/${encodeURIComponent(provinceCode)}.json`,
+        `/api/wilayah/regencies/${encodeURIComponent(provinceCode)}`,
         { cache: 'no-store' }
       )
       if (!response.ok) throw new Error('Gagal mengambil data kabupaten/kota.')
@@ -140,7 +140,7 @@ export default function ProfilDriver() {
     setLoadingKecamatan(true)
     try {
       const response = await fetch(
-        `https://wilayah.id/api/districts/${encodeURIComponent(regencyCode)}.json`,
+        `/api/wilayah/districts/${encodeURIComponent(regencyCode)}`,
         { cache: 'no-store' }
       )
       if (!response.ok) throw new Error('Gagal mengambil data kecamatan.')
@@ -159,7 +159,7 @@ export default function ProfilDriver() {
     setLoadingDesa(true)
     try {
       const response = await fetch(
-        `https://wilayah.id/api/villages/${encodeURIComponent(districtCode)}.json`,
+        `/api/wilayah/villages/${encodeURIComponent(districtCode)}`,
         { cache: 'no-store' }
       )
       if (!response.ok) throw new Error('Gagal mengambil data desa/kelurahan.')
@@ -331,7 +331,7 @@ export default function ProfilDriver() {
 
     try {
       if (savedCountry === 'Indonesia') {
-        const provincesResponse = await fetch('https://wilayah.id/api/provinces.json')
+        const provincesResponse = await fetch('/api/wilayah/provinces')
         const provincesResult = await provincesResponse.json()
         const provinceOptions: WilayahOption[] = provincesResult.data || []
         setDaftarProvinsi(provinceOptions)
@@ -339,7 +339,7 @@ export default function ProfilDriver() {
         if (!province) return
         setKodeProvinsi(province.code)
 
-        const regenciesResponse = await fetch(`https://wilayah.id/api/regencies/${encodeURIComponent(province.code)}.json`)
+        const regenciesResponse = await fetch(`/api/wilayah/regencies/${encodeURIComponent(province.code)}`)
         const regenciesResult = await regenciesResponse.json()
         const regencyOptions: WilayahOption[] = regenciesResult.data || []
         setDaftarKabupaten(regencyOptions)
@@ -347,7 +347,7 @@ export default function ProfilDriver() {
         if (!regency) return
         setKodeKabupaten(regency.code)
 
-        const districtsResponse = await fetch(`https://wilayah.id/api/districts/${encodeURIComponent(regency.code)}.json`)
+        const districtsResponse = await fetch(`/api/wilayah/districts/${encodeURIComponent(regency.code)}`)
         const districtsResult = await districtsResponse.json()
         const districtOptions: WilayahOption[] = districtsResult.data || []
         setDaftarKecamatan(districtOptions)
@@ -355,7 +355,7 @@ export default function ProfilDriver() {
         if (!district) return
         setKodeKecamatan(district.code)
 
-        const villagesResponse = await fetch(`https://wilayah.id/api/villages/${encodeURIComponent(district.code)}.json`)
+        const villagesResponse = await fetch(`/api/wilayah/villages/${encodeURIComponent(district.code)}`)
         const villagesResult = await villagesResponse.json()
         setDaftarDesa(villagesResult.data || [])
       } else {
