@@ -1,46 +1,136 @@
+
 import { NextResponse } from 'next/server'
 
 type RouteContext = {
   params: Promise<{ path: string[] }>
 }
 
-// Proxy server-side untuk API wilayah.id.
-// Browser hanya mengakses domain TravelGo sendiri: /api/wilayah/...
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(
+  request: Request,
+  context: RouteContext
+) {
   try {
-    const { path } = await context.params
-    const allowedResources = new Set(['provinces', 'regencies', 'districts', 'villages'])
+    // Ambil parameter dari Next.js
+    const routeParams = await context.params
 
-    if (!Array.isArray(path) || path.length < 1 || path.length > 2) {
-      return NextResponse.json({ error: 'Parameter wilayah tidak valid.' }, { status: 400 })
+    // Ambil parameter langsung dari URL sebagai cadangan
+    const url = new URL(request.url)
+    const urlPath = url.pathname
+      .replace(/^\/api\/wilayah\/?/, '')
+      .split('/')
+      .filter(Boolean)
+
+    // Gunakan parameter URL jika tersedia
+    const path =
+      urlPath.length > 0
+        ? urlPath
+        : routeParams.path || []
+
+    if (path.length < 1 || path.length > 2) {
+      return NextResponse.json(
+        {
+          error: 'Parameter wilayah tidak valid.',
+          receivedPath: path,
+        },
+        { status: 400 }
+      )
     }
 
-    const [resource, code] = path
+    const resource = path[0]
+    const rawCode = path[1] || ''
 
-    if (!allowedResources.has(resource)) {
-      return NextResponse.json({ error: 'Jenis data wilayah tidak diizinkan.' }, { status: 400 })
+    const allowedResources = [
+      'provinces',
+      'regencies',
+      'districts',
+      'villages',
+    ]
+
+    if (!allowedResources.includes(resource)) {
+      return NextResponse.json(
+        {
+          error: 'Jenis data wilayah tidak diizinkan.',
+          receivedResource: resource,
+          receivedPath: path,
+        },
+        { status: 400 }
+      )
     }
 
-    if (resource === 'provinces' && code) {
-      return NextResponse.json({ error: 'Parameter provinsi tidak diperlukan.' }, { status: 400 })
+    // Endpoint provinsi tidak membutuhkan kode
+    if (resource === 'provinces' && rawCode) {
+      return NextResponse.json(
+        {
+          error: 'Parameter provinsi tidak diperlukan.',
+          receivedCode: rawCode,
+        },
+        { status: 400 }
+      )
     }
 
-    if (resource !== 'provinces' && (!code || !/^\\d+(\\.\\d+)*$/.test(code))) {
-      return NextResponse.json({ error: 'Kode wilayah tidak valid.' }, { status: 400 })
+    // Hilangkan akhiran .json
+    const cleanCode = rawCode
+      .replace(/\.json$/i, '')
+      .trim()
+
+    // Validasi kode wilayah tanpa Regex
+    if (resource !== 'provinces') {
+      const parts = cleanCode.split('.')
+
+      const validCode =
+        cleanCode.length > 0 &&
+        parts.length > 0 &&
+        parts.every((part) => {
+          return (
+            part.length > 0 &&
+            [...part].every((char) =>
+              char >= '0' && char <= '9'
+            )
+          )
+        })
+
+      if (!validCode) {
+        return NextResponse.json(
+          {
+            error: 'Kode wilayah tidak valid.',
+            receivedPath: path,
+            receivedResource: resource,
+            receivedCode: rawCode,
+            cleanedCode: cleanCode,
+          },
+          { status: 400 }
+        )
+      }
     }
 
-    const upstreamUrl = resource === 'provinces'
-      ? 'https://wilayah.id/api/provinces.json'
-      : `https://wilayah.id/api/${resource}/${encodeURIComponent(code!)}.json`
+    // Buat alamat API sumber
+    let upstreamUrl = ''
 
+    if (resource === 'provinces') {
+      upstreamUrl =
+        'https://wilayah.id/api/provinces.json'
+    } else {
+      upstreamUrl =
+        `https://wilayah.id/api/${resource}/${cleanCode}.json`
+    }
+
+    // Ambil data dari wilayah.id
     const upstreamResponse = await fetch(upstreamUrl, {
-      headers: { Accept: 'application/json' },
-      next: { revalidate: 86400 },
+      headers: {
+        Accept: 'application/json',
+      },
+      next: {
+        revalidate: 86400,
+      },
     })
 
     if (!upstreamResponse.ok) {
       return NextResponse.json(
-        { error: `Penyedia data wilayah merespons HTTP ${upstreamResponse.status}.` },
+        {
+          error: 'Gagal mengambil data dari penyedia wilayah.',
+          upstreamStatus: upstreamResponse.status,
+          upstreamUrl,
+        },
         { status: 502 }
       )
     }
@@ -50,13 +140,23 @@ export async function GET(_request: Request, context: RouteContext) {
     return NextResponse.json(data, {
       status: 200,
       headers: {
-        'Cache-Control': 'public, s-maxage=86400, stale-while-revalidate=604800',
+        'Cache-Control':
+          'public, s-maxage=86400, stale-while-revalidate=604800',
       },
     })
+
   } catch (error) {
-    console.error('Proxy wilayah gagal:', error)
+    console.error('API WILAYAH ERROR:', error)
+
     return NextResponse.json(
-      { error: 'Server TravelGo tidak berhasil mengambil data wilayah. Silakan coba lagi.' },
+      {
+        error:
+          'Server TravelGo gagal mengambil data wilayah.',
+        detail:
+          error instanceof Error
+            ? error.message
+            : 'Kesalahan tidak diketahui.',
+      },
       { status: 502 }
     )
   }
