@@ -10,7 +10,7 @@ const geistSans = Geist({
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
+const geistMono = Geist({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
@@ -32,9 +32,25 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
 
+        {/* Google Translate */}
         <GoogleTranslate />
 
-        {children}
+        {/* Konten halaman */}
+        <main className="flex-1">
+          {children}
+        </main>
+
+        {/* Footer Copyright */}
+        <footer className="w-full border-t border-gray-200 bg-white py-5 text-center">
+          <p className="text-sm text-gray-500">
+            © 2026 <span className="font-semibold text-gray-700">TravelGo</span>.
+            All Rights Reserved.
+          </p>
+
+          <p className="mt-1 text-xs text-gray-400">
+            Website Travel & Driver Booking
+          </p>
+        </footer>
 
         {/* Tombol WhatsApp Admin */}
         <WhatsAppButton />

@@ -1,5 +1,8 @@
 'use client'
 import { useEffect, useState } from 'react'
+
+type WilayahOption = { code: string; name: string }
+type CountryOption = { name: string; code: string }
 import { supabase } from '../supabase'
 import { useRouter } from 'next/navigation'
 
@@ -23,6 +26,22 @@ export default function ProfilDriver() {
   const [kecamatan, setKecamatan] = useState('')
   const [desa, setDesa] = useState('')
   const [alamatLengkap, setAlamatLengkap] = useState('')
+
+  // Data pilihan alamat bertingkat
+  const [daftarNegara, setDaftarNegara] = useState<CountryOption[]>([])
+  const [daftarProvinsi, setDaftarProvinsi] = useState<WilayahOption[]>([])
+  const [daftarKabupaten, setDaftarKabupaten] = useState<WilayahOption[]>([])
+  const [daftarKecamatan, setDaftarKecamatan] = useState<WilayahOption[]>([])
+  const [daftarDesa, setDaftarDesa] = useState<WilayahOption[]>([])
+  const [kodeProvinsi, setKodeProvinsi] = useState('')
+  const [kodeKabupaten, setKodeKabupaten] = useState('')
+  const [kodeKecamatan, setKodeKecamatan] = useState('')
+  const [loadingNegara, setLoadingNegara] = useState(false)
+  const [loadingProvinsi, setLoadingProvinsi] = useState(false)
+  const [loadingKabupaten, setLoadingKabupaten] = useState(false)
+  const [loadingKecamatan, setLoadingKecamatan] = useState(false)
+  const [loadingDesa, setLoadingDesa] = useState(false)
+  const [alamatLookupError, setAlamatLookupError] = useState('')
   
   // State Verifikasi Dokumen
   const [ktpUrl, setKtpUrl] = useState('')
@@ -50,6 +69,247 @@ export default function ProfilDriver() {
   const [carPhoto, setCarPhoto] = useState<File | null>(null)
   const [existingCarPhoto, setExistingCarPhoto] = useState('')
 
+  // Memuat daftar negara dari REST Countries.
+  const loadCountries = async () => {
+    setLoadingNegara(true)
+    try {
+      const response = await fetch(
+        'https://restcountries.com/v3.1/all?fields=name,cca2',
+        { cache: 'no-store' }
+      )
+      if (!response.ok) throw new Error('Gagal mengambil daftar negara.')
+
+      const result = await response.json()
+      const options: CountryOption[] = result
+        .map((item: any) => ({
+          name: item.name?.common || '',
+          code: item.cca2 || '',
+        }))
+        .filter((item: CountryOption) => item.name && item.code)
+        .sort((a: CountryOption, b: CountryOption) => a.name.localeCompare(b.name))
+
+      setDaftarNegara(options)
+    } catch (error) {
+      console.error(error)
+      setAlamatLookupError('Daftar negara gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.')
+    } finally {
+      setLoadingNegara(false)
+    }
+  }
+
+  // Indonesia menggunakan data wilayah administratif lengkap dari wilayah.id.
+  const loadIndonesiaProvinces = async () => {
+    setLoadingProvinsi(true)
+    setAlamatLookupError('')
+    try {
+      const response = await fetch('https://wilayah.id/api/provinces.json', {
+        cache: 'no-store',
+      })
+      if (!response.ok) throw new Error('Gagal mengambil data provinsi Indonesia.')
+      const result = await response.json()
+      setDaftarProvinsi(result.data || [])
+    } catch (error) {
+      console.error(error)
+      setAlamatLookupError('Data provinsi Indonesia gagal dimuat. Silakan coba lagi.')
+    } finally {
+      setLoadingProvinsi(false)
+    }
+  }
+
+  const loadIndonesiaRegencies = async (provinceCode: string) => {
+    if (!provinceCode) return
+    setLoadingKabupaten(true)
+    try {
+      const response = await fetch(
+        `https://wilayah.id/api/regencies/${encodeURIComponent(provinceCode)}.json`,
+        { cache: 'no-store' }
+      )
+      if (!response.ok) throw new Error('Gagal mengambil data kabupaten/kota.')
+      const result = await response.json()
+      setDaftarKabupaten(result.data || [])
+    } catch (error) {
+      console.error(error)
+      setAlamatLookupError('Data kabupaten/kota gagal dimuat. Silakan pilih ulang provinsi.')
+    } finally {
+      setLoadingKabupaten(false)
+    }
+  }
+
+  const loadIndonesiaDistricts = async (regencyCode: string) => {
+    if (!regencyCode) return
+    setLoadingKecamatan(true)
+    try {
+      const response = await fetch(
+        `https://wilayah.id/api/districts/${encodeURIComponent(regencyCode)}.json`,
+        { cache: 'no-store' }
+      )
+      if (!response.ok) throw new Error('Gagal mengambil data kecamatan.')
+      const result = await response.json()
+      setDaftarKecamatan(result.data || [])
+    } catch (error) {
+      console.error(error)
+      setAlamatLookupError('Data kecamatan gagal dimuat. Silakan pilih ulang kabupaten/kota.')
+    } finally {
+      setLoadingKecamatan(false)
+    }
+  }
+
+  const loadIndonesiaVillages = async (districtCode: string) => {
+    if (!districtCode) return
+    setLoadingDesa(true)
+    try {
+      const response = await fetch(
+        `https://wilayah.id/api/villages/${encodeURIComponent(districtCode)}.json`,
+        { cache: 'no-store' }
+      )
+      if (!response.ok) throw new Error('Gagal mengambil data desa/kelurahan.')
+      const result = await response.json()
+      setDaftarDesa(result.data || [])
+    } catch (error) {
+      console.error(error)
+      setAlamatLookupError('Data desa/kelurahan gagal dimuat. Silakan pilih ulang kecamatan.')
+    } finally {
+      setLoadingDesa(false)
+    }
+  }
+
+  // Negara lain: CountriesNow menyediakan pilihan negara bagian/provinsi dan kota.
+  // Data distrik/desa tidak tersedia secara seragam untuk semua negara.
+  const loadInternationalStates = async (countryName: string) => {
+    setLoadingProvinsi(true)
+    setAlamatLookupError('')
+    try {
+      const response = await fetch('https://countriesnow.space/api/v0.1/countries/states', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ country: countryName }),
+      })
+      const result = await response.json()
+      if (!response.ok || result.error) {
+        throw new Error(result.msg || 'Data provinsi/state tidak tersedia.')
+      }
+
+      const options: WilayahOption[] = (result.data?.states || []).map((item: any, index: number) => ({
+        code: item.state_code || `${index}-${item.name}`,
+        name: item.name,
+      }))
+      setDaftarProvinsi(options)
+    } catch (error) {
+      console.error(error)
+      setDaftarProvinsi([])
+      setAlamatLookupError('Data provinsi/state untuk negara ini belum tersedia dari penyedia data.')
+    } finally {
+      setLoadingProvinsi(false)
+    }
+  }
+
+  const loadInternationalCities = async (countryName: string, stateName: string) => {
+    setLoadingKabupaten(true)
+    setAlamatLookupError('')
+    try {
+      const response = await fetch('https://countriesnow.space/api/v0.1/countries/state/cities', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ country: countryName, state: stateName }),
+      })
+      const result = await response.json()
+      if (!response.ok || result.error) {
+        throw new Error(result.msg || 'Data kota tidak tersedia.')
+      }
+
+      const options: WilayahOption[] = (result.data || []).map((name: string, index: number) => ({
+        code: `${index}-${name}`,
+        name,
+      }))
+      setDaftarKabupaten(options)
+    } catch (error) {
+      console.error(error)
+      setDaftarKabupaten([])
+      setAlamatLookupError('Data kota untuk pilihan wilayah ini belum tersedia.')
+    } finally {
+      setLoadingKabupaten(false)
+    }
+  }
+
+  const handleCountryChange = (countryName: string) => {
+    setNegara(countryName)
+    setProvinsi('')
+    setKabupaten('')
+    setKecamatan('')
+    setDesa('')
+    setKodeProvinsi('')
+    setKodeKabupaten('')
+    setKodeKecamatan('')
+    setDaftarProvinsi([])
+    setDaftarKabupaten([])
+    setDaftarKecamatan([])
+    setDaftarDesa([])
+    setAlamatLookupError('')
+  }
+
+  const handleProvinceChange = (value: string) => {
+    const selected = daftarProvinsi.find((item) => item.name === value)
+    setProvinsi(value)
+    setKabupaten('')
+    setKecamatan('')
+    setDesa('')
+    setKodeProvinsi(selected?.code || '')
+    setKodeKabupaten('')
+    setKodeKecamatan('')
+    setDaftarKabupaten([])
+    setDaftarKecamatan([])
+    setDaftarDesa([])
+
+    if (negara === 'Indonesia' && selected?.code) {
+      loadIndonesiaRegencies(selected.code)
+    } else if (negara !== 'Indonesia' && value) {
+      loadInternationalCities(negara, value)
+    }
+  }
+
+  const handleRegencyChange = (value: string) => {
+    const selected = daftarKabupaten.find((item) => item.name === value)
+    setKabupaten(value)
+    setKecamatan('')
+    setDesa('')
+    setKodeKabupaten(selected?.code || '')
+    setKodeKecamatan('')
+    setDaftarKecamatan([])
+    setDaftarDesa([])
+
+    if (negara === 'Indonesia' && selected?.code) {
+      loadIndonesiaDistricts(selected.code)
+    }
+  }
+
+  const handleDistrictChange = (value: string) => {
+    const selected = daftarKecamatan.find((item) => item.name === value)
+    setKecamatan(value)
+    setDesa('')
+    setKodeKecamatan(selected?.code || '')
+    setDaftarDesa([])
+
+    if (selected?.code) loadIndonesiaVillages(selected.code)
+  }
+
+  useEffect(() => {
+    loadCountries()
+  }, [])
+
+  useEffect(() => {
+    if (!negara) return
+    setDaftarProvinsi([])
+    setDaftarKabupaten([])
+    setDaftarKecamatan([])
+    setDaftarDesa([])
+
+    if (negara === 'Indonesia') {
+      loadIndonesiaProvinces()
+    } else {
+      loadInternationalStates(negara)
+    }
+  }, [negara])
+
   // Fungsi Format Harga (Menyesuaikan Mata Uang Driver)
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('id-ID', {
@@ -62,6 +322,72 @@ export default function ProfilDriver() {
   useEffect(() => {
     fetchData()
   }, [])
+
+  const restoreSavedAddressOptions = async (profil: any) => {
+    const savedCountry = profil.negara || 'Indonesia'
+    const savedProvince = profil.provinsi || ''
+    const savedRegency = profil.kabupaten_kota || ''
+    const savedDistrict = profil.kecamatan || ''
+
+    try {
+      if (savedCountry === 'Indonesia') {
+        const provincesResponse = await fetch('https://wilayah.id/api/provinces.json')
+        const provincesResult = await provincesResponse.json()
+        const provinceOptions: WilayahOption[] = provincesResult.data || []
+        setDaftarProvinsi(provinceOptions)
+        const province = provinceOptions.find((item) => item.name === savedProvince)
+        if (!province) return
+        setKodeProvinsi(province.code)
+
+        const regenciesResponse = await fetch(`https://wilayah.id/api/regencies/${encodeURIComponent(province.code)}.json`)
+        const regenciesResult = await regenciesResponse.json()
+        const regencyOptions: WilayahOption[] = regenciesResult.data || []
+        setDaftarKabupaten(regencyOptions)
+        const regency = regencyOptions.find((item) => item.name === savedRegency)
+        if (!regency) return
+        setKodeKabupaten(regency.code)
+
+        const districtsResponse = await fetch(`https://wilayah.id/api/districts/${encodeURIComponent(regency.code)}.json`)
+        const districtsResult = await districtsResponse.json()
+        const districtOptions: WilayahOption[] = districtsResult.data || []
+        setDaftarKecamatan(districtOptions)
+        const district = districtOptions.find((item) => item.name === savedDistrict)
+        if (!district) return
+        setKodeKecamatan(district.code)
+
+        const villagesResponse = await fetch(`https://wilayah.id/api/villages/${encodeURIComponent(district.code)}.json`)
+        const villagesResult = await villagesResponse.json()
+        setDaftarDesa(villagesResult.data || [])
+      } else {
+        const statesResponse = await fetch('https://countriesnow.space/api/v0.1/countries/states', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ country: savedCountry }),
+        })
+        const statesResult = await statesResponse.json()
+        const stateOptions: WilayahOption[] = (statesResult.data?.states || []).map((item: any, index: number) => ({
+          code: item.state_code || `${index}-${item.name}`,
+          name: item.name,
+        }))
+        setDaftarProvinsi(stateOptions)
+
+        if (savedProvince) {
+          const citiesResponse = await fetch('https://countriesnow.space/api/v0.1/countries/state/cities', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ country: savedCountry, state: savedProvince }),
+          })
+          const citiesResult = await citiesResponse.json()
+          setDaftarKabupaten((citiesResult.data || []).map((name: string, index: number) => ({
+            code: `${index}-${name}`,
+            name,
+          })))
+        }
+      }
+    } catch (error) {
+      console.error('Gagal memuat kembali pilihan alamat tersimpan:', error)
+    }
+  }
 
   const fetchData = async () => {
     const { data: { session } } = await supabase.auth.getSession()
@@ -86,6 +412,7 @@ export default function ProfilDriver() {
       setSimUrl(profil.sim_url || '')
       setStnkUrl(profil.stnk_url || '')
       setIsVerified(profil.is_verified || false)
+      restoreSavedAddressOptions(profil)
     }
 
     const { data: mobil } = await supabase.from('driver_cars').select('*').eq('driver_id', session.user.id).order('created_at', { ascending: true })
@@ -290,25 +617,115 @@ export default function ProfilDriver() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium mb-1">Negara</label>
-                  <input type="text" value={negara} onChange={(e) => setNegara(e.target.value)} required className="w-full border p-2 rounded" />
+                  <select
+                    value={negara}
+                    onChange={(e) => handleCountryChange(e.target.value)}
+                    required
+                    className="w-full border p-2 rounded bg-white"
+                    disabled={loadingNegara}
+                  >
+                    <option value="">{loadingNegara ? 'Memuat negara...' : 'Pilih negara'}</option>
+                    {daftarNegara.map((item) => (
+                      <option key={item.code} value={item.name}>{item.name}</option>
+                    ))}
+                  </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Provinsi</label>
-                  <input type="text" value={provinsi} onChange={(e) => setProvinsi(e.target.value)} required placeholder="Cth: Jawa Barat" className="w-full border p-2 rounded" />
+                  <label className="block text-sm font-medium mb-1">
+                    {negara === 'Indonesia' ? 'Provinsi' : 'Provinsi / State'}
+                  </label>
+                  <select
+                    value={provinsi}
+                    onChange={(e) => handleProvinceChange(e.target.value)}
+                    required
+                    disabled={!negara || loadingProvinsi || daftarProvinsi.length === 0}
+                    className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {loadingProvinsi ? 'Memuat provinsi...' : 'Pilih provinsi / state'}
+                    </option>
+                    {daftarProvinsi.map((item) => (
+                      <option key={item.code} value={item.name}>{item.name}</option>
+                    ))}
+                  </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Kabupaten / Kota</label>
-                  <input type="text" value={kabupaten} onChange={(e) => setKabupaten(e.target.value)} required placeholder="Cth: Kota Bandung" className="w-full border p-2 rounded" />
+                  <label className="block text-sm font-medium mb-1">
+                    {negara === 'Indonesia' ? 'Kabupaten / Kota' : 'Kota'}
+                  </label>
+                  <select
+                    value={kabupaten}
+                    onChange={(e) => handleRegencyChange(e.target.value)}
+                    required
+                    disabled={!provinsi || loadingKabupaten || daftarKabupaten.length === 0}
+                    className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {loadingKabupaten ? 'Memuat kabupaten/kota...' : 'Pilih kabupaten / kota'}
+                    </option>
+                    {daftarKabupaten.map((item) => (
+                      <option key={item.code} value={item.name}>{item.name}</option>
+                    ))}
+                  </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Kecamatan</label>
-                  <input type="text" value={kecamatan} onChange={(e) => setKecamatan(e.target.value)} required placeholder="Cth: Coblong" className="w-full border p-2 rounded" />
+                  <label className="block text-sm font-medium mb-1">
+                    {negara === 'Indonesia' ? 'Kecamatan' : 'District'}
+                  </label>
+                  <select
+                    value={kecamatan}
+                    onChange={(e) => handleDistrictChange(e.target.value)}
+                    required={negara === 'Indonesia'}
+                    disabled={negara !== 'Indonesia' || !kabupaten || loadingKecamatan || daftarKecamatan.length === 0}
+                    className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {negara !== 'Indonesia'
+                        ? 'Data district tidak tersedia untuk semua negara'
+                        : loadingKecamatan ? 'Memuat kecamatan...' : 'Pilih kecamatan'}
+                    </option>
+                    {daftarKecamatan.map((item) => (
+                      <option key={item.code} value={item.name}>{item.name}</option>
+                    ))}
+                  </select>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium mb-1">Desa / Kelurahan</label>
-                  <input type="text" value={desa} onChange={(e) => setDesa(e.target.value)} required placeholder="Cth: Dago" className="w-full border p-2 rounded" />
+                  <label className="block text-sm font-medium mb-1">
+                    {negara === 'Indonesia' ? 'Desa / Kelurahan' : 'Locality'}
+                  </label>
+                  <select
+                    value={desa}
+                    onChange={(e) => setDesa(e.target.value)}
+                    required={negara === 'Indonesia'}
+                    disabled={negara !== 'Indonesia' || !kecamatan || loadingDesa || daftarDesa.length === 0}
+                    className="w-full border p-2 rounded bg-white disabled:bg-gray-100"
+                  >
+                    <option value="">
+                      {negara !== 'Indonesia'
+                        ? 'Data desa/locality bergantung negara'
+                        : loadingDesa ? 'Memuat desa/kelurahan...' : 'Pilih desa / kelurahan'}
+                    </option>
+                    {daftarDesa.map((item) => (
+                      <option key={item.code} value={item.name}>{item.name}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
+
+              {alamatLookupError && (
+                <p className="mt-3 text-sm text-red-600">{alamatLookupError}</p>
+              )}
+
+              {negara !== 'Indonesia' && (
+                <p className="mt-3 text-xs text-amber-700">
+                  Untuk negara selain Indonesia, layanan data yang digunakan menyediakan pilihan negara bagian/provinsi dan kota. Data tingkat district, kecamatan, desa, atau kelurahan tidak tersedia secara seragam untuk seluruh negara. Lengkapi rincian tersebut pada kolom Alamat Lengkap.
+                </p>
+              )}
+
               <div className="mt-4">
                 <label className="block text-sm font-medium mb-1">Alamat Lengkap (Jalan, RT/RW, Patokan)</label>
                 <textarea value={alamatLengkap} onChange={(e) => setAlamatLengkap(e.target.value)} required placeholder="Cth: Jl. Ir. H. Juanda No. 100, RT 01/RW 02, Dekat Kampus ITB" className="w-full border p-2 rounded h-20" />
