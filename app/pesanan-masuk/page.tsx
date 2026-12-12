@@ -4,6 +4,106 @@
 import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
+import { useMap } from 'react-leaflet'
+
+import 'leaflet/dist/leaflet.css'
+import 'leaflet-routing-machine/dist/leaflet-routing-machine.css'
+
+// Komponen Leaflet hanya dimuat di browser
+const MapContainer = dynamic(
+  () => import('react-leaflet').then((mod) => mod.MapContainer),
+  { ssr: false }
+)
+
+const TileLayer = dynamic(
+  () => import('react-leaflet').then((mod) => mod.TileLayer),
+  { ssr: false }
+)
+
+const Marker = dynamic(
+  () => import('react-leaflet').then((mod) => mod.Marker),
+  { ssr: false }
+)
+
+// RUTE DRIVER MENUJU CUSTOMER
+function DriverRouting({
+  driverLat,
+  driverLng,
+  pickupLat,
+  pickupLng
+}: {
+  driverLat: number
+  driverLng: number
+  pickupLat: number
+  pickupLng: number
+}) {
+  const map = useMap()
+  const routingRef = useRef<any>(null)
+
+  useEffect(() => {
+    const L = (window as any).L
+
+    if (!L?.Routing) return
+
+    if (routingRef.current) {
+      map.removeControl(routingRef.current)
+      routingRef.current = null
+    }
+
+    routingRef.current = L.Routing.control({
+      waypoints: [
+        L.latLng(driverLat, driverLng),
+        L.latLng(pickupLat, pickupLng)
+      ],
+      routeWhileDragging: false,
+      addWaypoints: false,
+      draggableWaypoints: false,
+      fitSelectedRoutes: true,
+      show: false,
+      collapsible: true,
+      createMarker: () => false,
+      lineOptions: {
+        styles: [
+          {
+            color: '#2563eb',
+            weight: 6,
+            opacity: 0.85
+          }
+        ]
+      }
+    }).addTo(map)
+
+    return () => {
+      if (routingRef.current) {
+        map.removeControl(routingRef.current)
+        routingRef.current = null
+      }
+    }
+  }, [map, driverLat, driverLng, pickupLat, pickupLng])
+
+  return null
+}
+
+// PETA MENGIKUTI POSISI DRIVER
+function FollowDriver({
+  latitude,
+  longitude
+}: {
+  latitude: number
+  longitude: number
+}) {
+  const map = useMap()
+
+  useEffect(() => {
+    map.panTo([latitude, longitude], {
+      animate: true,
+      duration: 1
+    })
+  }, [latitude, longitude, map])
+
+  return null
+}
 
 export default function PesananMasuk() {
   const [bookings, setBookings] = useState<any[]>([])
@@ -12,6 +112,9 @@ export default function PesananMasuk() {
   const [tracking, setTracking] = useState<string | null>(null)
   const [user, setUser] = useState<any>(null)
 
+  // Data perjalanan aktif
+  const [activeTrip, setActiveTrip] = useState<any>(null)
+
   // Status GPS
   const [locationMessage, setLocationMessage] = useState('')
   const [lastLocation, setLastLocation] = useState<{
@@ -19,10 +122,32 @@ export default function PesananMasuk() {
     longitude: number
   } | null>(null)
 
-  // Simpan ID GPS watcher agar mudah dihentikan
+  const [isClient, setIsClient] = useState(false)
+  const [routingReady, setRoutingReady] = useState(false)
+
   const watchRef = useRef<number | null>(null)
 
   const router = useRouter()
+
+  // Siapkan Leaflet Routing Machine
+  useEffect(() => {
+    setIsClient(true)
+  }, [])
+
+  useEffect(() => {
+    if (!isClient || typeof window === 'undefined') return
+
+    try {
+      const L = require('leaflet')
+      ;(window as any).L = L
+
+      require('leaflet-routing-machine')
+
+      setRoutingReady(true)
+    } catch (error) {
+      console.error('Gagal memuat Leaflet Routing Machine:', error)
+    }
+  }, [isClient])
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('id-ID', {
@@ -46,6 +171,7 @@ export default function PesananMasuk() {
     }
 
     const rate = rates[driverCurrency as keyof typeof rates] || 1
+
     return Math.ceil(feeIDR / rate)
   }
 
@@ -62,7 +188,6 @@ export default function PesananMasuk() {
 
     setUser(session.user)
 
-    // Ambil mata uang driver
     const { data: profil } = await supabase
       .from('driver_profiles')
       .select('mata_uang')
@@ -73,7 +198,6 @@ export default function PesananMasuk() {
       setDriverCurrency(profil.mata_uang)
     }
 
-    // Ambil booking
     const { data: bookingsData, error } = await supabase
       .from('bookings')
       .select('*')
@@ -112,7 +236,6 @@ export default function PesananMasuk() {
   useEffect(() => {
     fetchBookings()
 
-    // Realtime pesan baru
     const channel = supabase
       .channel('driver-chat-listener')
       .on(
@@ -169,7 +292,7 @@ export default function PesananMasuk() {
     setLastLocation({ latitude, longitude })
   }
 
-  // PESAN ERROR GPS YANG LEBIH JELAS
+  // PESAN ERROR GPS
   const getGpsErrorMessage = (error: GeolocationPositionError) => {
     if (error.code === 1) {
       return 'Izin lokasi ditolak. Izinkan akses lokasi untuk website TravelGo.'
@@ -187,7 +310,7 @@ export default function PesananMasuk() {
   }
 
   // MULAI PERJALANAN DAN PELACAKAN GPS
-  const startTracking = async (bookingId: string) => {
+  const startTracking = async (booking: any) => {
     if (!user?.id) {
       alert('Data akun Driver belum siap. Silakan refresh halaman.')
       return
@@ -198,13 +321,11 @@ export default function PesananMasuk() {
       return
     }
 
-    // GPS browser memerlukan HTTPS atau localhost
     if (!window.isSecureContext) {
-      alert('GPS membutuhkan koneksi HTTPS. Buka TravelGo melalui alamat HTTPS.')
+      alert('GPS membutuhkan koneksi HTTPS.')
       return
     }
 
-    // Hentikan watcher lama jika masih aktif
     if (watchRef.current !== null) {
       navigator.geolocation.clearWatch(watchRef.current)
       watchRef.current = null
@@ -214,7 +335,29 @@ export default function PesananMasuk() {
     setLastLocation(null)
 
     try {
-      // Ambil lokasi pertama sebelum mengaktifkan tracking
+      // Pastikan koordinat penjemputan tersedia
+      const pickupLat = Number(booking.lokasi_jemput_lat)
+      const pickupLng = Number(booking.lokasi_jemput_lng)
+
+      if (
+        booking.lokasi_jemput_lat === null ||
+        booking.lokasi_jemput_lat === undefined ||
+        booking.lokasi_jemput_lng === null ||
+        booking.lokasi_jemput_lng === undefined ||
+        !Number.isFinite(pickupLat) ||
+        !Number.isFinite(pickupLng) ||
+        pickupLat < -90 ||
+        pickupLat > 90 ||
+        pickupLng < -180 ||
+        pickupLng > 180
+      ) {
+        alert(
+          'Koordinat penjemputan Customer belum tersedia atau tidak valid. Periksa lokasi jemput pada pesanan.'
+        )
+        return
+      }
+
+      // Ambil posisi pertama Driver
       const position = await new Promise<GeolocationPosition>(
         (resolve, reject) => {
           navigator.geolocation.getCurrentPosition(
@@ -232,18 +375,22 @@ export default function PesananMasuk() {
       const latitude = position.coords.latitude
       const longitude = position.coords.longitude
 
-      // Simpan lokasi pertama ke Supabase
+      // Simpan lokasi awal
       await saveDriverLocation(latitude, longitude)
 
-      // Setelah lokasi berhasil disimpan, aktifkan tracking
-      setTracking(bookingId)
-      setLocationMessage('GPS aktif. Lokasi berhasil dikirim ke TravelGo.')
+      // Tampilkan peta perjalanan
+      setActiveTrip(booking)
+      setTracking(booking.id)
 
-      alert(
-        'GPS berhasil ditemukan dan lokasi berhasil dikirim. Customer dapat mulai melihat posisi Anda.'
+      setLocationMessage(
+        'GPS aktif. Rute menuju lokasi penjemputan ditampilkan.'
       )
 
-      // Pantau perubahan posisi secara terus-menerus
+      alert(
+        'GPS berhasil diaktifkan. Peta dan rute menuju Customer sekarang ditampilkan.'
+      )
+
+      // Pantau posisi Driver secara realtime
       const id = navigator.geolocation.watchPosition(
         async (newPosition) => {
           const newLatitude = newPosition.coords.latitude
@@ -253,19 +400,22 @@ export default function PesananMasuk() {
             await saveDriverLocation(newLatitude, newLongitude)
 
             setLocationMessage(
-              'GPS aktif. Lokasi terakhir berhasil diperbarui.'
+              'GPS aktif. Posisi Driver berhasil diperbarui.'
             )
           } catch (error: any) {
             console.error('Gagal mengirim lokasi:', error)
+
             setLocationMessage(
-              `GPS terdeteksi, tetapi gagal dikirim ke server: ${error.message}`
+              `GPS terdeteksi, tetapi gagal dikirim: ${error.message}`
             )
           }
         },
         (error) => {
           console.error('Kesalahan GPS:', error.message)
 
-          setLocationMessage(getGpsErrorMessage(error))
+          const message = getGpsErrorMessage(error)
+
+          setLocationMessage(message)
 
           if (watchRef.current !== null) {
             navigator.geolocation.clearWatch(watchRef.current)
@@ -273,7 +423,9 @@ export default function PesananMasuk() {
           }
 
           setTracking(null)
-          alert(getGpsErrorMessage(error))
+          setActiveTrip(null)
+
+          alert(message)
         },
         {
           enableHighAccuracy: true,
@@ -294,6 +446,7 @@ export default function PesananMasuk() {
 
       setLocationMessage(message)
       setTracking(null)
+      setActiveTrip(null)
 
       alert(`Pelacakan gagal: ${message}`)
     }
@@ -307,6 +460,8 @@ export default function PesananMasuk() {
     }
 
     setTracking(null)
+    setActiveTrip(null)
+
     setLocationMessage('Pelacakan GPS telah dihentikan.')
 
     alert('Pelacakan GPS dihentikan.')
@@ -335,11 +490,32 @@ export default function PesananMasuk() {
     )
   }
 
+  // Koordinat tujuan penjemputan dari booking aktif
+  const pickupLat =
+    activeTrip?.lokasi_jemput_lat !== null &&
+    activeTrip?.lokasi_jemput_lat !== undefined
+      ? Number(activeTrip.lokasi_jemput_lat)
+      : NaN
+
+  const pickupLng =
+    activeTrip?.lokasi_jemput_lng !== null &&
+    activeTrip?.lokasi_jemput_lng !== undefined
+      ? Number(activeTrip.lokasi_jemput_lng)
+      : NaN
+
+  const validPickup =
+    Number.isFinite(pickupLat) &&
+    Number.isFinite(pickupLng) &&
+    pickupLat >= -90 &&
+    pickupLat <= 90 &&
+    pickupLng >= -180 &&
+    pickupLng <= 180
+
   return (
-    <div className="min-h-screen bg-gray-100 text-black p-10">
+    <div className="min-h-screen bg-gray-100 text-black p-4 md:p-10">
       <div className="max-w-4xl mx-auto">
 
-        <div className="flex justify-between items-center mb-8">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
           <h1 className="text-3xl font-bold">
             Pesanan Masuk
           </h1>
@@ -379,6 +555,112 @@ export default function PesananMasuk() {
                 ● Pelacakan sedang berjalan
               </p>
             )}
+          </div>
+        )}
+
+        {/* PETA NAVIGASI DRIVER */}
+        {activeTrip && (
+          <div className="mb-6 bg-white rounded-xl shadow-md overflow-hidden border border-blue-200">
+
+            <div className="p-4 bg-blue-600 text-white">
+              <h2 className="font-bold text-lg">
+                🗺️ Rute Menuju Penjemputan Customer
+              </h2>
+
+              <p className="text-sm text-blue-100 mt-1">
+                Ikuti rute pada peta untuk menuju lokasi jemput.
+              </p>
+            </div>
+
+            {validPickup && lastLocation ? (
+              <>
+                <div className="relative">
+                  {isClient && routingReady ? (
+                    <MapContainer
+                      key={activeTrip.id}
+                      center={[
+                        lastLocation.latitude,
+                        lastLocation.longitude
+                      ]}
+                      zoom={15}
+                      style={{
+                        height: '430px',
+                        width: '100%'
+                      }}
+                    >
+                      <TileLayer
+                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        attribution="&copy; OpenStreetMap contributors"
+                      />
+
+                      {/* Marker posisi Driver */}
+                      <Marker
+                        position={[
+                          lastLocation.latitude,
+                          lastLocation.longitude
+                        ]}
+                      />
+
+                      {/* Marker lokasi penjemputan */}
+                      <Marker
+                        position={[
+                          pickupLat,
+                          pickupLng
+                        ]}
+                      />
+
+                      {/* Rute Driver menuju Customer */}
+                      <DriverRouting
+                        driverLat={lastLocation.latitude}
+                        driverLng={lastLocation.longitude}
+                        pickupLat={pickupLat}
+                        pickupLng={pickupLng}
+                      />
+
+                      {/* Ikuti pergerakan GPS Driver */}
+                      <FollowDriver
+                        latitude={lastLocation.latitude}
+                        longitude={lastLocation.longitude}
+                      />
+                    </MapContainer>
+                  ) : (
+                    <div className="h-[430px] flex items-center justify-center text-gray-500">
+                      Memuat peta navigasi...
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-4 bg-gray-50 text-sm">
+                  <p className="font-bold text-blue-700">
+                    Lokasi penjemputan Customer
+                  </p>
+
+                  <p className="text-gray-600 mt-1">
+                    Latitude: {pickupLat.toFixed(6)}
+                    <br />
+                    Longitude: {pickupLng.toFixed(6)}
+                  </p>
+
+                  <p className="text-green-700 font-medium mt-2">
+                    ● Posisi Driver diperbarui otomatis melalui GPS.
+                  </p>
+                </div>
+              </>
+            ) : (
+              <div className="p-5 text-sm text-red-600">
+                Lokasi jemput atau posisi GPS Driver belum tersedia.
+                Periksa koordinat pesanan dan koneksi GPS.
+              </div>
+            )}
+
+            <div className="p-4 border-t">
+              <button
+                onClick={stopTracking}
+                className="w-full bg-red-600 text-white px-4 py-3 rounded-lg font-bold hover:bg-red-700"
+              >
+                ⏹️ Akhiri Perjalanan
+              </button>
+            </div>
           </div>
         )}
 
@@ -550,7 +832,7 @@ export default function PesananMasuk() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => startTracking(b.id)}
+                          onClick={() => startTracking(b)}
                           disabled={tracking !== null}
                           className="w-full bg-green-600 text-white px-4 py-2 rounded font-bold hover:bg-green-700 disabled:bg-gray-400"
                         >
