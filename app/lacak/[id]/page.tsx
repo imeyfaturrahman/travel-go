@@ -36,7 +36,12 @@ type RoutePoint = {
   lng: number
 }
 
-// Mengamankan URL sebelum dimasukkan ke HTML marker Leaflet
+type LocationMarkerType = 'pickup' | 'destination'
+
+// =====================================================
+// MENGAMANKAN URL HTML
+// =====================================================
+
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => {
     const entities: Record<string, string> = {
@@ -49,6 +54,109 @@ function escapeHtml(value: string) {
 
     return entities[char]
   })
+}
+
+// =====================================================
+// MARKER LOKASI PENJEMPUTAN DAN TUJUAN
+// =====================================================
+
+function LocationIconMarker({
+  position,
+  type,
+  number
+}: {
+  position: [number, number]
+  type: LocationMarkerType
+  number?: number
+}) {
+  const locationIcon = useMemo(() => {
+    const L = require('leaflet')
+
+    const isPickup = type === 'pickup'
+    const color = isPickup ? '#16a34a' : '#dc2626'
+
+    const symbol = isPickup
+      ? `
+        <svg
+          viewBox="0 0 24 24"
+          width="22"
+          height="22"
+          fill="white"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/>
+          <path d="M4 21c.5-4.1 3.5-6.5 8-6.5s7.5 2.4 8 6.5H4Z"/>
+        </svg>
+      `
+      : `
+        <span style="
+          color:white;
+          font-size:17px;
+          font-weight:900;
+          line-height:1;
+        ">${Number(number) || 1}</span>
+      `
+
+    const html = `
+      <div style="
+        width:42px;
+        height:50px;
+        position:relative;
+        display:flex;
+        flex-direction:column;
+        align-items:center;
+        filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));
+      ">
+        <div style="
+          width:38px;
+          height:38px;
+          background:${color};
+          border:3px solid white;
+          border-radius:50% 50% 50% 0;
+          transform:rotate(-45deg);
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          box-sizing:border-box;
+        ">
+          <div style="
+            transform:rotate(45deg);
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            width:100%;
+            height:100%;
+          ">
+            ${symbol}
+          </div>
+        </div>
+
+        <div style="
+          position:absolute;
+          bottom:0;
+          width:7px;
+          height:7px;
+          background:${color};
+          border-radius:50%;
+          border:1px solid white;
+        "></div>
+      </div>
+    `
+
+    return L.divIcon({
+      html,
+      className: '',
+      iconSize: [42, 50],
+      iconAnchor: [21, 50]
+    })
+  }, [type, number])
+
+  return (
+    <Marker
+      position={position}
+      icon={locationIcon}
+    />
+  )
 }
 
 // =====================================================
@@ -93,6 +201,7 @@ function DriverPhotoMarker({
               this.nextElementSibling.style.display='flex';
             "
           />
+
           <div style="
             display:none;
             position:absolute;
@@ -153,13 +262,13 @@ function RoutingMachine({
   const map = useMap()
 
   const routingControlRef = useRef<any>(null)
+
   const lastRouteRef = useRef<{
     lat: number
     lng: number
     time: number
   } | null>(null)
 
-  // Membuat identitas koordinat untuk mendeteksi perubahan rute
   const pointsKey = points
     .map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`)
     .join('|')
@@ -182,11 +291,12 @@ function RoutingMachine({
     // jika pergerakan masih sangat dekat.
     if (live && lastRouteRef.current) {
       const previous = lastRouteRef.current
-
       const firstPoint = points[0]
 
       const R = 6371000
-      const toRad = (value: number) => value * Math.PI / 180
+
+      const toRad = (value: number) =>
+        value * Math.PI / 180
 
       const dLat = toRad(firstPoint.lat - previous.lat)
       const dLng = toRad(firstPoint.lng - previous.lng)
@@ -197,10 +307,11 @@ function RoutingMachine({
           Math.cos(toRad(firstPoint.lat)) *
           Math.sin(dLng / 2) ** 2
 
-      const distance = R * 2 * Math.atan2(
-        Math.sqrt(a),
-        Math.sqrt(1 - a)
-      )
+      const distance =
+        R * 2 * Math.atan2(
+          Math.sqrt(a),
+          Math.sqrt(1 - a)
+        )
 
       const elapsed = Date.now() - previous.time
 
@@ -229,12 +340,13 @@ function RoutingMachine({
         }
       }).addTo(map)
 
-      routingControlRef.current.on('routingerror', (error: any) => {
-        console.error('Gagal menghitung rute:', error)
-      })
-
+      routingControlRef.current.on(
+        'routingerror',
+        (error: any) => {
+          console.error('Gagal menghitung rute:', error)
+        }
+      )
     } else {
-      // Perbarui rute tanpa membuat kontrol baru
       routingControlRef.current.setWaypoints(waypoints)
     }
 
@@ -270,15 +382,22 @@ function RoutingMachine({
 // MENGIKUTI POSISI DRIVER
 // =====================================================
 
-function FollowDriver({ driverLoc }: { driverLoc: any }) {
+function FollowDriver({
+  driverLoc
+}: {
+  driverLoc: any
+}) {
   const map = useMap()
 
   useEffect(() => {
     if (driverLoc) {
-      map.panTo([driverLoc.lat, driverLoc.lng], {
-        animate: true,
-        duration: 1
-      })
+      map.panTo(
+        [driverLoc.lat, driverLoc.lng],
+        {
+          animate: true,
+          duration: 1
+        }
+      )
     }
   }, [driverLoc, map])
 
@@ -292,11 +411,13 @@ function FollowDriver({ driverLoc }: { driverLoc: any }) {
 function LacakPesananContent() {
   const params = useParams()
   const bookingId = params?.id as string
+
   const router = useRouter()
 
   const [booking, setBooking] = useState<any>(null)
   const [driverLoc, setDriverLoc] = useState<any>(null)
   const [driverPhoto, setDriverPhoto] = useState<string | null>(null)
+
   const [loading, setLoading] = useState(true)
   const [isClient, setIsClient] = useState(false)
   const [routingReady, setRoutingReady] = useState(false)
@@ -353,12 +474,14 @@ function LacakPesananContent() {
       setLoading(true)
 
       // 1. Ambil data booking
-      const { data: bookingData, error: bookingError } =
-        await supabase
-          .from('bookings')
-          .select('*')
-          .eq('id', bookingId)
-          .single()
+      const {
+        data: bookingData,
+        error: bookingError
+      } = await supabase
+        .from('bookings')
+        .select('*')
+        .eq('id', bookingId)
+        .single()
 
       if (!active) return
 
@@ -380,12 +503,14 @@ function LacakPesananContent() {
       }
 
       // 2. Ambil foto profil Driver
-      const { data: profileData, error: profileError } =
-        await supabase
-          .from('driver_profiles')
-          .select('avatar_url')
-          .eq('id', driverId)
-          .maybeSingle()
+      const {
+        data: profileData,
+        error: profileError
+      } = await supabase
+        .from('driver_profiles')
+        .select('avatar_url')
+        .eq('id', driverId)
+        .maybeSingle()
 
       if (!active) return
 
@@ -397,7 +522,9 @@ function LacakPesananContent() {
       }
 
       // 3. Validasi koordinat Driver
-      const applyLocation = (loc: DriverLocationPayload) => {
+      const applyLocation = (
+        loc: DriverLocationPayload
+      ) => {
         if (String(loc.driver_id) !== driverId) return
 
         const lat = Number(loc.latitude)
@@ -416,7 +543,9 @@ function LacakPesananContent() {
 
         setDriverLoc({ lat, lng })
 
-        setLocationMessage('Lokasi Driver berhasil diperbarui.')
+        setLocationMessage(
+          'Lokasi Driver berhasil diperbarui.'
+        )
 
         const updated =
           loc.updated_at || new Date().toISOString()
@@ -425,19 +554,24 @@ function LacakPesananContent() {
       }
 
       // 4. Ambil lokasi terakhir Driver
-      const { data: locationData, error: locationError } =
-        await supabase
-          .from('driver_locations')
-          .select('driver_id, latitude, longitude, updated_at')
-          .eq('driver_id', driverId)
-          .maybeSingle()
+      const {
+        data: locationData,
+        error: locationError
+      } = await supabase
+        .from('driver_locations')
+        .select('driver_id, latitude, longitude, updated_at')
+        .eq('driver_id', driverId)
+        .maybeSingle()
 
       if (!active) return
 
       if (locationData) {
         applyLocation(locationData)
       } else {
-        console.log('Lokasi Driver belum tersedia:', locationError)
+        console.log(
+          'Lokasi Driver belum tersedia:',
+          locationError
+        )
 
         setLocationMessage(
           locationError
@@ -460,7 +594,8 @@ function LacakPesananContent() {
           (payload) => {
             if (!active) return
 
-            const newLoc = payload.new as DriverLocationPayload
+            const newLoc =
+              payload.new as DriverLocationPayload
 
             if (newLoc) {
               applyLocation(newLoc)
@@ -468,7 +603,10 @@ function LacakPesananContent() {
           }
         )
         .subscribe((status) => {
-          console.log('Status Realtime lokasi:', status)
+          console.log(
+            'Status Realtime lokasi:',
+            status
+          )
         })
 
       setLoading(false)
@@ -516,7 +654,10 @@ function LacakPesananContent() {
   // =====================================================
 
   const destinations = useMemo(() => {
-    if (!booking || !Array.isArray(booking.tujuan_coords)) {
+    if (
+      !booking ||
+      !Array.isArray(booking.tujuan_coords)
+    ) {
       return []
     }
 
@@ -611,13 +752,23 @@ function LacakPesananContent() {
       {/* TOMBOL KEMBALI */}
       <button
         onClick={() => router.back()}
-        className="absolute top-4 left-4 z-[1000] bg-white px-4 py-2 rounded-lg shadow-md font-bold"
+        className="
+          absolute top-4 left-4 z-[1000]
+          bg-white px-4 py-2 rounded-lg
+          shadow-md font-bold
+        "
       >
         ← Kembali
       </button>
 
       {/* PANEL STATUS DAN FOTO DRIVER */}
-      <div className="absolute top-16 left-4 right-4 z-[1000] bg-white p-3 rounded-lg shadow-md max-w-sm">
+      <div
+        className="
+          absolute top-16 left-4 right-4
+          z-[1000] bg-white p-3 rounded-lg
+          shadow-md max-w-sm
+        "
+      >
 
         <div className="flex items-center gap-3">
 
@@ -625,13 +776,22 @@ function LacakPesananContent() {
             <img
               src={driverPhoto}
               alt="Foto Driver"
-              className="w-12 h-12 rounded-full object-cover border shadow-sm"
+              className="
+                w-12 h-12 rounded-full
+                object-cover border shadow-sm
+              "
               onError={(e) => {
                 e.currentTarget.style.display = 'none'
               }}
             />
           ) : (
-            <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center text-xl">
+            <div
+              className="
+                w-12 h-12 rounded-full
+                bg-blue-600 text-white
+                flex items-center justify-center text-xl
+              "
+            >
               👤
             </div>
           )}
@@ -678,13 +838,14 @@ function LacakPesananContent() {
 
           {pickup && destinations.length === 0 && (
             <p className="text-xs text-orange-600 mt-2">
-              Koordinat tujuan belum tersedia. Rute menuju tujuan belum dapat ditampilkan.
+              Koordinat tujuan belum tersedia.
+              Rute menuju tujuan belum dapat ditampilkan.
             </p>
           )}
         </div>
 
-        {/* LEGENDA RUTE */}
-        <div className="border-t mt-3 pt-2 space-y-2">
+        {/* LEGENDA RUTE DAN MARKER */}
+        <div className="border-t mt-3 pt-3 space-y-3">
 
           <div className="flex items-center gap-2 text-xs">
             <span className="w-7 h-1.5 rounded bg-blue-500"></span>
@@ -697,6 +858,55 @@ function LacakPesananContent() {
             <span className="w-7 h-1.5 rounded bg-green-600"></span>
             <span className="text-gray-700">
               Rute Lokasi Jemput → Tujuan
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span
+              className="
+                w-7 h-7 rounded-full bg-green-600
+                border-2 border-white shadow
+                flex items-center justify-center text-white
+              "
+            >
+              👤
+            </span>
+
+            <span className="text-gray-700">
+              Lokasi Penjemputan
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span
+              className="
+                w-7 h-7 rounded-full bg-red-600
+                border-2 border-white shadow
+                flex items-center justify-center
+                text-white font-bold
+              "
+            >
+              1
+            </span>
+
+            <span className="text-gray-700">
+              Lokasi Tujuan (nomor urutan)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span
+              className="
+                w-7 h-7 rounded-full bg-blue-600
+                border-2 border-white shadow
+                flex items-center justify-center text-white
+              "
+            >
+              👤
+            </span>
+
+            <span className="text-gray-700">
+              Driver
             </span>
           </div>
 
@@ -741,18 +951,21 @@ function LacakPesananContent() {
               />
             )}
 
-          {/* MARKER LOKASI JEMPUT */}
+          {/* MARKER LOKASI PENJEMPUTAN */}
           {pickup && (
-            <Marker
+            <LocationIconMarker
               position={[pickup.lat, pickup.lng]}
+              type="pickup"
             />
           )}
 
-          {/* MARKER TUJUAN */}
+          {/* MARKER LOKASI TUJUAN DENGAN NOMOR URUT */}
           {destinations.map((d: RoutePoint, i: number) => (
-            <Marker
-              key={i}
+            <LocationIconMarker
+              key={`destination-${i}`}
               position={[d.lat, d.lng]}
+              type="destination"
+              number={i + 1}
             />
           ))}
 
@@ -771,9 +984,19 @@ function LacakPesananContent() {
         </MapContainer>
       )}
 
+      {/* PESAN JIKA ROUTING BELUM SIAP */}
       {!routingReady && isClient && (
-        <div className="absolute bottom-4 left-4 right-4 z-[1000] bg-orange-50 border border-orange-200 rounded-lg p-3 text-xs text-orange-800">
-          Peta tersedia, tetapi plugin penghitungan rute belum berhasil dimuat. Periksa koneksi internet atau muat ulang halaman.
+        <div
+          className="
+            absolute bottom-4 left-4 right-4
+            z-[1000] bg-orange-50
+            border border-orange-200
+            rounded-lg p-3 text-xs text-orange-800
+          "
+        >
+          Peta tersedia, tetapi plugin penghitungan rute
+          belum berhasil dimuat. Periksa koneksi internet
+          atau muat ulang halaman.
         </div>
       )}
 
