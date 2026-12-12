@@ -15,6 +15,9 @@ function BayarDPContent() {
   const [uploading, setUploading] = useState(false)
   const [pesan, setPesan] = useState('')
 
+  // STATE INPUT FOTO
+  const [isReplacing, setIsReplacing] = useState(false)
+
   const formatCurrency = (
     amount: number,
     currency: string = 'IDR'
@@ -33,6 +36,7 @@ function BayarDPContent() {
   // =====================================================
   // FUNGSI AMBIL DATA BOOKING DARI SUPABASE
   // =====================================================
+
   const fetchBooking = useCallback(async () => {
     if (!bookingId) {
       setLoading(false)
@@ -57,14 +61,15 @@ function BayarDPContent() {
       }
 
       if (data) {
-        // Ambil seluruh data termasuk payment_proof_url
         setBooking(data)
       } else {
         setBooking(null)
       }
+
     } catch (error: any) {
       console.error('Gagal mengambil data booking:', error)
       setBooking(null)
+
     } finally {
       setLoading(false)
     }
@@ -73,13 +78,15 @@ function BayarDPContent() {
   // =====================================================
   // LOAD DATA SAAT HALAMAN DIBUKA
   // =====================================================
+
   useEffect(() => {
     fetchBooking()
   }, [fetchBooking])
 
   // =====================================================
-  // FUNGSI UPLOAD BUKTI TRANSFER
+  // FUNGSI UPLOAD / GANTI BUKTI TRANSFER
   // =====================================================
+
   const handleUploadBukti = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -94,18 +101,23 @@ function BayarDPContent() {
       return
     }
 
-    // Cegah upload ulang jika bukti sudah tersimpan
-    if (
-      booking.payment_proof_url ||
-      booking.payment_status === 'dp_paid' ||
-      booking.payment_status === 'paid_off'
-    ) {
-      alert('Bukti transfer sudah tersimpan. Tidak perlu upload ulang.')
+    // =================================================
+    // CEK STATUS PEMBAYARAN
+    // =================================================
+
+    if (booking.payment_status === 'paid_off') {
+      alert(
+        'Pembayaran sudah selesai dan diverifikasi Admin. Bukti transfer tidak dapat diganti lagi.'
+      )
+
       input.value = ''
       return
     }
 
-    // Hanya menerima file gambar
+    // =================================================
+    // CEK FORMAT FILE
+    // =================================================
+
     const allowedTypes = [
       'image/jpeg',
       'image/png',
@@ -119,26 +131,56 @@ function BayarDPContent() {
       return
     }
 
-    // Maksimal 5 MB
+    // =================================================
+    // CEK UKURAN FILE MAKSIMAL 5 MB
+    // =================================================
+
     if (file.size > 5 * 1024 * 1024) {
       alert('Ukuran gambar maksimal 5 MB!')
       input.value = ''
       return
     }
 
+    // =================================================
+    // CEK APAKAH INI UPLOAD PERTAMA ATAU PENGGANTIAN
+    // =================================================
+
+    const buktiLama = booking.payment_proof_url
+
+    const menggantiBukti = Boolean(buktiLama)
+
+    if (menggantiBukti) {
+      const konfirmasi = confirm(
+        'Anda yakin ingin mengganti foto bukti transfer sebelumnya dengan foto baru? Bukti terbaru akan digunakan untuk pemeriksaan Admin.'
+      )
+
+      if (!konfirmasi) {
+        input.value = ''
+        return
+      }
+    }
+
     setUploading(true)
     setPesan('')
+    setIsReplacing(menggantiBukti)
 
     try {
-      // 1. Buat nama file unik
-      // File lama tidak akan ditimpa
+      // =================================================
+      // 1. BUAT NAMA FILE BARU
+      // =================================================
+
+      // Setiap upload memiliki nama berbeda.
+      // File sebelumnya tidak ditimpa.
       const extension =
         file.name.split('.').pop()?.toLowerCase() || 'jpg'
 
       const fileName =
         `${bookingId}/bukti-dp-${bookingId}-${Date.now()}.${extension}`
 
-      // 2. Upload ke Supabase Storage
+      // =================================================
+      // 2. UPLOAD FOTO KE SUPABASE STORAGE
+      // =================================================
+
       const { error: uploadError } = await supabase
         .storage
         .from('bukti-transfer')
@@ -152,7 +194,10 @@ function BayarDPContent() {
         throw uploadError
       }
 
-      // 3. Ambil URL publik
+      // =================================================
+      // 3. AMBIL URL PUBLIK FOTO BARU
+      // =================================================
+
       const { data: publicUrlData } = supabase
         .storage
         .from('bukti-transfer')
@@ -164,7 +209,12 @@ function BayarDPContent() {
         throw new Error('URL bukti transfer gagal dibuat.')
       }
 
-      // 4. Simpan URL dan status ke database
+      // =================================================
+      // 4. UPDATE URL FOTO DI TABEL BOOKINGS
+      // =================================================
+
+      // URL lama diganti dengan URL foto terbaru.
+      // Status tetap dp_paid selama belum paid_off.
       const { data: updatedBooking, error: updateError } =
         await supabase
           .from('bookings')
@@ -173,6 +223,7 @@ function BayarDPContent() {
             payment_status: 'dp_paid',
           })
           .eq('id', bookingId)
+          .neq('payment_status', 'paid_off')
           .select(`
             *,
             driver_profiles(nama_lengkap, mata_uang),
@@ -182,25 +233,39 @@ function BayarDPContent() {
 
       if (updateError) {
         throw new Error(
-          'File berhasil diunggah, tetapi gagal menyimpan URL ke booking: ' +
+          'Foto berhasil diunggah, tetapi gagal memperbarui data booking: ' +
           updateError.message
         )
       }
 
       if (!updatedBooking) {
         throw new Error(
-          'File berhasil diunggah, tetapi data booking tidak berhasil diperbarui. Periksa izin UPDATE pada tabel bookings.'
+          'Data booking tidak berhasil diperbarui. Pembayaran mungkin sudah diverifikasi atau izin UPDATE Supabase belum sesuai.'
         )
       }
 
-      // 5. Simpan data terbaru ke state
+      // =================================================
+      // 5. SIMPAN DATA BOOKING TERBARU
+      // =================================================
+
       setBooking(updatedBooking)
 
-      setPesan(
-        'Bukti transfer berhasil dikirim. Pembayaran sedang diverifikasi oleh Admin.'
-      )
+      // =================================================
+      // 6. TAMPILKAN PESAN BERHASIL
+      // =================================================
 
-      // Tidak menghapus file dan tidak pindah halaman
+      if (menggantiBukti) {
+        setPesan(
+          'Foto bukti transfer berhasil diganti. Foto terbaru sudah tersimpan dan akan digunakan Admin untuk verifikasi.'
+        )
+      } else {
+        setPesan(
+          'Bukti transfer berhasil dikirim. Pembayaran sedang diverifikasi oleh Admin.'
+        )
+      }
+
+      // Foto lama tetap berada di Storage.
+      // Namun URL pada booking sekarang menunjuk ke foto terbaru.
 
     } catch (error: any) {
       console.error('Kesalahan upload bukti:', error)
@@ -210,12 +275,13 @@ function BayarDPContent() {
         (error?.message || 'Terjadi kesalahan.')
       )
 
-      // Ambil ulang data dari database
-      // untuk memastikan bukti yang sudah tersimpan tetap muncul
+      // Ambil ulang data dari database.
+      // Supaya bukti yang sudah tersimpan tetap tampil.
       await fetchBooking()
 
     } finally {
       setUploading(false)
+      setIsReplacing(false)
       input.value = ''
     }
   }
@@ -223,6 +289,7 @@ function BayarDPContent() {
   // =====================================================
   // PREVIEW BUKTI TRANSFER
   // =====================================================
+
   const renderBuktiTransfer = () => {
     const url = booking?.payment_proof_url
 
@@ -230,8 +297,9 @@ function BayarDPContent() {
 
     return (
       <div className="mt-5 bg-white p-4 rounded-xl border">
+
         <p className="text-sm font-bold text-gray-700 mb-3">
-          Bukti Transfer yang Telah Dikirim:
+          Bukti Transfer Terakhir:
         </p>
 
         <a
@@ -248,7 +316,7 @@ function BayarDPContent() {
         </a>
 
         <p className="text-xs text-green-600 mt-3">
-          ✔️ Bukti transfer tersimpan di sistem TravelGo.
+          ✔️ Bukti transfer terbaru tersimpan di sistem TravelGo.
         </p>
 
         <a
@@ -259,6 +327,53 @@ function BayarDPContent() {
         >
           Lihat foto ukuran penuh ↗
         </a>
+
+        {/* =========================================
+            TOMBOL GANTI FOTO
+        ========================================= */}
+
+        {booking.payment_status !== 'paid_off' && (
+          <div className="mt-5 border-t pt-4">
+
+            <div className="bg-orange-50 border border-orange-200 p-3 rounded-lg mb-3">
+              <p className="text-sm font-bold text-orange-800">
+                Salah mengunggah foto?
+              </p>
+
+              <p className="text-xs text-orange-700 mt-1">
+                Anda masih dapat mengganti foto bukti transfer jika salah memilih gambar. Foto terbaru akan menggantikan bukti sebelumnya pada data booking.
+              </p>
+            </div>
+
+            <label
+              htmlFor="ganti-bukti-transfer"
+              className={`block text-center w-full py-3 rounded-xl font-bold cursor-pointer transition ${
+                uploading
+                  ? 'bg-gray-400 text-white cursor-not-allowed'
+                  : 'bg-orange-500 text-white hover:bg-orange-600'
+              }`}
+            >
+              {uploading
+                ? 'Mengunggah Foto Baru...'
+                : '🔄 Ganti Foto Bukti Transfer'}
+            </label>
+
+            <input
+              id="ganti-bukti-transfer"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/jpg"
+              onChange={handleUploadBukti}
+              disabled={uploading}
+              className="hidden"
+            />
+
+            <p className="text-xs text-gray-500 text-center mt-2">
+              Format JPG, JPEG, PNG, atau WEBP. Maksimal 5 MB.
+            </p>
+
+          </div>
+        )}
+
       </div>
     )
   }
@@ -266,6 +381,7 @@ function BayarDPContent() {
   // =====================================================
   // TAMPILAN LOADING
   // =====================================================
+
   if (loading) {
     return (
       <div className="p-10 text-center">
@@ -293,8 +409,6 @@ function BayarDPContent() {
   // STATUS PEMBAYARAN
   // =====================================================
 
-  // URL bukti juga diperiksa supaya bukti tetap muncul
-  // meskipun status pembayaran belum sesuai.
   const buktiSudahDikirim =
     Boolean(booking.payment_proof_url) ||
     booking.payment_status === 'dp_paid' ||
@@ -306,17 +420,20 @@ function BayarDPContent() {
   // =====================================================
   // TAMPILAN UTAMA
   // =====================================================
+
   return (
     <div className="min-h-screen bg-gray-50 p-6 md:p-10 text-black">
 
       <div className="max-w-md mx-auto bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-gray-100">
 
         {/* JUDUL */}
+
         <h1 className="text-2xl font-bold mb-6 border-b pb-4 text-center">
           Pembayaran DP
         </h1>
 
         {/* INFORMASI TOTAL DP */}
+
         <div className="bg-blue-50 p-4 rounded-xl mb-6 text-center">
 
           <p className="text-sm text-gray-600">
@@ -338,6 +455,7 @@ function BayarDPContent() {
         </div>
 
         {/* INFORMASI REKENING */}
+
         <div className="bg-yellow-50 p-4 rounded-xl border border-yellow-200 mb-6">
 
           <h3 className="font-bold text-gray-800 mb-2">
@@ -374,6 +492,7 @@ function BayarDPContent() {
         {/* =====================================================
             JIKA BUKTI SUDAH DIUNGGAH
         ===================================================== */}
+
         {buktiSudahDikirim ? (
 
           <div className="text-center bg-green-50 p-5 rounded-xl border border-green-200">
@@ -390,7 +509,7 @@ function BayarDPContent() {
                 </p>
 
                 <p className="text-sm text-gray-600">
-                  Admin telah mengonfirmasi pembayaran DP Anda.
+                  Admin telah mengonfirmasi pembayaran Anda.
                 </p>
               </>
 
@@ -414,6 +533,7 @@ function BayarDPContent() {
             )}
 
             {/* FOTO BUKTI TRANSFER */}
+
             {renderBuktiTransfer()}
 
             {!pembayaranSelesai && (
@@ -421,8 +541,7 @@ function BayarDPContent() {
               <div className="mt-4 bg-yellow-100 border border-yellow-200 rounded-lg p-3">
 
                 <p className="text-sm text-yellow-800 font-medium">
-                  Mohon tidak mengunggah bukti pembayaran berulang kali.
-                  Admin akan memeriksa bukti transfer yang sudah Anda kirim.
+                  Jika salah mengunggah foto, gunakan tombol Ganti Foto Bukti Transfer di atas. Admin akan memeriksa foto terbaru.
                 </p>
 
               </div>
@@ -434,8 +553,9 @@ function BayarDPContent() {
         ) : (
 
           /* =====================================================
-              FORM UPLOAD BUKTI TRANSFER
+              FORM UPLOAD BUKTI TRANSFER PERTAMA
           ===================================================== */
+
           <div>
 
             <label className="block text-sm font-bold mb-2">
@@ -475,7 +595,26 @@ function BayarDPContent() {
 
         )}
 
+        {/* =====================================================
+            STATUS UPLOAD / GANTI FOTO
+        ===================================================== */}
+
+        {uploading && (
+          <div className="mt-4 text-center bg-blue-50 text-blue-700 p-3 rounded-lg">
+            <p className="font-bold">
+              {isReplacing
+                ? 'Sedang mengganti foto bukti transfer...'
+                : 'Sedang mengunggah bukti transfer...'}
+            </p>
+
+            <p className="text-xs mt-1">
+              Mohon jangan menutup halaman ini.
+            </p>
+          </div>
+        )}
+
         {/* PESAN HASIL UPLOAD */}
+
         {pesan && (
 
           <p className="mt-4 text-center font-medium text-green-700 bg-green-50 p-3 rounded-lg">
@@ -485,6 +624,7 @@ function BayarDPContent() {
         )}
 
         {/* TOMBOL KEMBALI */}
+
         <button
           onClick={() => router.push('/pesanan-saya')}
           disabled={uploading}
@@ -502,6 +642,7 @@ function BayarDPContent() {
 // =====================================================
 // EXPORT HALAMAN
 // =====================================================
+
 export default function BayarDP() {
   return (
     <Suspense
