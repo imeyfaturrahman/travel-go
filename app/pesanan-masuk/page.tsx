@@ -30,6 +30,57 @@ const Marker = dynamic(
 )
 
 // ======================================================
+// TIPE KOORDINAT TUJUAN
+// ======================================================
+
+type DestinationPoint = {
+  lat: number
+  lng: number
+}
+
+// ======================================================
+// MEMBACA KOORDINAT TUJUAN DARI DATABASE
+// ======================================================
+
+function parseDestinationCoords(value: any): DestinationPoint[] {
+  try {
+    let coords = value
+
+    // Antisipasi jika data tersimpan sebagai string JSON
+    if (typeof coords === 'string') {
+      coords = JSON.parse(coords)
+    }
+
+    // Format utama: [{ lat: ..., lng: ... }]
+    if (!Array.isArray(coords)) {
+      if (coords && typeof coords === 'object') {
+        coords = [coords]
+      } else {
+        return []
+      }
+    }
+
+    return coords
+      .map((item: any) => ({
+        lat: Number(item?.lat ?? item?.latitude),
+        lng: Number(item?.lng ?? item?.longitude)
+      }))
+      .filter(
+        (point: DestinationPoint) =>
+          Number.isFinite(point.lat) &&
+          Number.isFinite(point.lng) &&
+          point.lat >= -90 &&
+          point.lat <= 90 &&
+          point.lng >= -180 &&
+          point.lng <= 180
+      )
+  } catch (error) {
+    console.error('Gagal membaca koordinat tujuan:', error)
+    return []
+  }
+}
+
+// ======================================================
 // HITUNG JARAK ANTAR KOORDINAT (METER)
 // ======================================================
 
@@ -56,6 +107,7 @@ function calculateDistance(
 
 // ======================================================
 // RUTE DRIVER MENUJU CUSTOMER
+// GARIS BIRU
 // ======================================================
 
 function DriverRouting({
@@ -80,8 +132,7 @@ function DriverRouting({
 
   const lastRouteUpdateRef = useRef(0)
 
-  // Buat rute pertama kali.
-  // Tidak bergantung pada perubahan GPS.
+  // Buat rute awal Driver menuju Customer
   useEffect(() => {
     const L = (window as any).L
 
@@ -108,7 +159,7 @@ function DriverRouting({
             {
               color: '#2563eb',
               weight: 6,
-              opacity: 0.85
+              opacity: 0.9
             }
           ]
         }
@@ -122,9 +173,8 @@ function DriverRouting({
       }
 
       lastRouteUpdateRef.current = Date.now()
-
     } catch (error) {
-      console.error('Gagal membuat rute:', error)
+      console.error('Gagal membuat rute Driver:', error)
     }
 
     return () => {
@@ -132,7 +182,7 @@ function DriverRouting({
         try {
           map.removeControl(routingRef.current)
         } catch (error) {
-          console.warn('Gagal menghapus kontrol rute:', error)
+          console.warn('Gagal menghapus rute Driver:', error)
         }
 
         routingRef.current = null
@@ -140,8 +190,7 @@ function DriverRouting({
     }
   }, [map, pickupLat, pickupLng])
 
-  // Perbarui rute jika Driver sudah berpindah cukup jauh.
-  // Marker GPS tetap bergerak realtime.
+  // Perbarui rute jika Driver berpindah cukup jauh
   useEffect(() => {
     if (!routingRef.current || !lastRoutePointRef.current) {
       return
@@ -156,9 +205,7 @@ function DriverRouting({
 
     const elapsed = Date.now() - lastRouteUpdateRef.current
 
-    // Rute diperbarui jika:
-    // 1. Driver berpindah minimal 100 meter.
-    // 2. Sudah lewat minimal 20 detik sejak permintaan rute sebelumnya.
+    // Minimal berpindah 100 meter dan jeda 20 detik
     if (distance >= 100 && elapsed >= 20000) {
       try {
         const L = (window as any).L
@@ -174,12 +221,91 @@ function DriverRouting({
         }
 
         lastRouteUpdateRef.current = Date.now()
-
       } catch (error) {
-        console.error('Gagal memperbarui rute:', error)
+        console.error('Gagal memperbarui rute Driver:', error)
       }
     }
   }, [driverLat, driverLng, pickupLat, pickupLng])
+
+  return null
+}
+
+// ======================================================
+// RUTE CUSTOMER DARI PENJEMPUTAN MENUJU TUJUAN
+// GARIS HIJAU
+// ======================================================
+
+function CustomerTripRouting({
+  pickupLat,
+  pickupLng,
+  destinations
+}: {
+  pickupLat: number
+  pickupLng: number
+  destinations: DestinationPoint[]
+}) {
+  const map = useMap()
+  const routingRef = useRef<any>(null)
+
+  // String stabil agar effect tidak membuat ulang rute
+  // pada setiap render.
+  const destinationKey = destinations
+    .map((point) => `${point.lat},${point.lng}`)
+    .join(';')
+
+  useEffect(() => {
+    const L = (window as any).L
+
+    if (!L?.Routing || destinations.length === 0) {
+      return
+    }
+
+    try {
+      const waypoints = [
+        L.latLng(pickupLat, pickupLng),
+        ...destinations.map((point) =>
+          L.latLng(point.lat, point.lng)
+        )
+      ]
+
+      const control = L.Routing.control({
+        waypoints,
+        routeWhileDragging: false,
+        addWaypoints: false,
+        draggableWaypoints: false,
+        fitSelectedRoutes: false,
+        show: false,
+        collapsible: true,
+        createMarker: () => false,
+        lineOptions: {
+          styles: [
+            {
+              color: '#16a34a',
+              weight: 6,
+              opacity: 0.85,
+              dashArray: '10, 8'
+            }
+          ]
+        }
+      }).addTo(map)
+
+      routingRef.current = control
+    } catch (error) {
+      console.error('Gagal membuat rute perjalanan Customer:', error)
+    }
+
+    return () => {
+      if (routingRef.current) {
+        try {
+          map.removeControl(routingRef.current)
+        } catch (error) {
+          console.warn('Gagal menghapus rute Customer:', error)
+        }
+
+        routingRef.current = null
+      }
+    }
+  }, [map, pickupLat, pickupLng, destinationKey])
 
   return null
 }
@@ -234,7 +360,7 @@ export default function PesananMasuk() {
   const [leafletReady, setLeafletReady] = useState(false)
   const [routingReady, setRoutingReady] = useState(false)
 
-  // Icon marker khusus agar tidak bergantung pada gambar default Leaflet
+  // Icon marker khusus
   const [markerIcons, setMarkerIcons] = useState<any>(null)
 
   const watchRef = useRef<number | null>(null)
@@ -299,15 +425,36 @@ export default function PesananMasuk() {
         iconAnchor: [21, 21]
       })
 
-      setMarkerIcons({
-        driver: driverIcon,
-        pickup: pickupIcon
+      // Icon titik tujuan Customer
+      const destinationIcon = L.divIcon({
+        className: '',
+        html: `
+          <div style="
+            width:42px;
+            height:42px;
+            background:#16a34a;
+            border:3px solid white;
+            border-radius:50%;
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            font-size:22px;
+            box-shadow:0 2px 8px rgba(0,0,0,0.4);
+          ">🏁</div>
+        `,
+        iconSize: [42, 42],
+        iconAnchor: [21, 21]
       })
 
-      // Peta bisa ditampilkan tanpa plugin routing.
+      setMarkerIcons({
+        driver: driverIcon,
+        pickup: pickupIcon,
+        destination: destinationIcon
+      })
+
       setLeafletReady(true)
 
-      // Plugin rute dimuat terpisah.
+      // Muat plugin routing
       try {
         require('leaflet-routing-machine')
 
@@ -322,7 +469,6 @@ export default function PesananMasuk() {
 
         setRoutingReady(false)
       }
-
     } catch (error) {
       console.error('Leaflet gagal dimuat:', error)
       setLeafletReady(false)
@@ -422,6 +568,18 @@ export default function PesananMasuk() {
       )
 
       setBookings(updatedBookings)
+
+      // Jika booking yang sedang dilacak diperbarui,
+      // sinkronkan data perjalanan aktif.
+      setActiveTrip((current: any) => {
+        if (!current) return current
+
+        const updated = updatedBookings.find(
+          (item) => item.id === current.id
+        )
+
+        return updated || current
+      })
     }
 
     setLoading(false)
@@ -568,10 +726,23 @@ export default function PesananMasuk() {
         alert(
           'Koordinat penjemputan Customer belum tersedia atau tidak valid. Periksa lokasi jemput pada pesanan.'
         )
+
         setLocationMessage(
           'Koordinat penjemputan Customer belum tersedia.'
         )
+
         return
+      }
+
+      // Periksa koordinat tujuan
+      const destinations = parseDestinationCoords(
+        booking.tujuan_coords
+      )
+
+      if (destinations.length === 0) {
+        console.warn(
+          'Koordinat tujuan belum tersedia. Rute Driver menuju penjemputan tetap dapat digunakan.'
+        )
       }
 
       // Ambil posisi pertama Driver
@@ -600,7 +771,9 @@ export default function PesananMasuk() {
       setTracking(booking.id)
 
       setLocationMessage(
-        'GPS aktif. Peta menuju lokasi penjemputan ditampilkan.'
+        destinations.length > 0
+          ? 'GPS aktif. Rute menuju penjemputan dan tujuan Customer ditampilkan.'
+          : 'GPS aktif. Rute menuju penjemputan ditampilkan. Koordinat tujuan belum tersedia.'
       )
 
       // Mulai pantau posisi Driver secara realtime
@@ -656,7 +829,6 @@ export default function PesananMasuk() {
       )
 
       watchRef.current = id
-
     } catch (error: any) {
       console.error(
         'Gagal memulai pelacakan:',
@@ -761,6 +933,17 @@ export default function PesananMasuk() {
     pickupLng <= 180
 
   // ======================================================
+  // KOORDINAT TUJUAN CUSTOMER
+  // ======================================================
+
+  const destinationPoints: DestinationPoint[] =
+    activeTrip
+      ? parseDestinationCoords(activeTrip.tujuan_coords)
+      : []
+
+  const validDestinations = destinationPoints.length > 0
+
+  // ======================================================
   // TAMPILAN UTAMA
   // ======================================================
 
@@ -798,11 +981,9 @@ export default function PesananMasuk() {
 
             {lastLocation && (
               <div className="mt-2 text-xs text-gray-500">
-                Latitude:{' '}
-                {lastLocation.latitude.toFixed(6)}
+                Latitude: {lastLocation.latitude.toFixed(6)}
                 <br />
-                Longitude:{' '}
-                {lastLocation.longitude.toFixed(6)}
+                Longitude: {lastLocation.longitude.toFixed(6)}
               </div>
             )}
 
@@ -815,7 +996,7 @@ export default function PesananMasuk() {
         )}
 
         {/* ==================================================
-            PETA NAVIGASI DRIVER
+            PETA NAVIGASI DRIVER DAN CUSTOMER
         ================================================== */}
 
         {activeTrip && (
@@ -823,11 +1004,12 @@ export default function PesananMasuk() {
 
             <div className="p-4 bg-blue-600 text-white">
               <h2 className="font-bold text-lg">
-                🗺️ Rute Menuju Penjemputan Customer
+                🗺️ Navigasi Perjalanan
               </h2>
 
               <p className="text-sm text-blue-100 mt-1">
-                Ikuti rute pada peta untuk menuju lokasi jemput.
+                Peta menampilkan rute Driver menuju Customer
+                dan rute Customer menuju tujuan.
               </p>
             </div>
 
@@ -835,7 +1017,6 @@ export default function PesananMasuk() {
               <>
                 <div className="relative">
 
-                  {/* PETA TIDAK MENUNGGU PLUGIN ROUTING */}
                   {isClient && leafletReady ? (
                     <MapContainer
                       key={activeTrip.id}
@@ -866,7 +1047,7 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER CUSTOMER */}
+                      {/* MARKER PENJEMPUTAN CUSTOMER */}
                       {markerIcons?.pickup && (
                         <Marker
                           position={[
@@ -877,13 +1058,36 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* RUTE HANYA DIMUAT JIKA PLUGIN BERHASIL */}
+                      {/* MARKER TUJUAN CUSTOMER */}
+                      {validDestinations &&
+                        markerIcons?.destination &&
+                        destinationPoints.map((point, index) => (
+                          <Marker
+                            key={`destination-${index}`}
+                            position={[
+                              point.lat,
+                              point.lng
+                            ]}
+                            icon={markerIcons.destination}
+                          />
+                        ))}
+
+                      {/* RUTE DRIVER MENUJU CUSTOMER */}
                       {routingReady && (
                         <DriverRouting
                           driverLat={lastLocation.latitude}
                           driverLng={lastLocation.longitude}
                           pickupLat={pickupLat}
                           pickupLng={pickupLng}
+                        />
+                      )}
+
+                      {/* RUTE CUSTOMER MENUJU TUJUAN */}
+                      {routingReady && validDestinations && (
+                        <CustomerTripRouting
+                          pickupLat={pickupLat}
+                          pickupLng={pickupLng}
+                          destinations={destinationPoints}
                         />
                       )}
 
@@ -904,33 +1108,76 @@ export default function PesananMasuk() {
                 {/* KETERANGAN PETA */}
                 <div className="p-4 bg-gray-50 text-sm">
 
-                  <div className="flex flex-wrap gap-4 mb-3">
+                  <p className="font-bold mb-3">
+                    Keterangan Peta
+                  </p>
+
+                  <div className="flex flex-wrap gap-4 mb-4">
                     <span className="flex items-center gap-1">
                       🚗 Posisi Driver
                     </span>
 
                     <span className="flex items-center gap-1">
-                      📍 Lokasi Customer
+                      📍 Penjemputan Customer
+                    </span>
+
+                    <span className="flex items-center gap-1">
+                      🏁 Tujuan Customer
                     </span>
                   </div>
 
-                  <p className="font-bold text-blue-700">
-                    Lokasi penjemputan Customer
-                  </p>
+                  <div className="border-t pt-3">
+                    <p className="font-bold text-blue-700">
+                      Rute 1: Driver menuju penjemputan
+                    </p>
 
-                  <p className="text-gray-600 mt-1">
-                    Latitude: {pickupLat.toFixed(6)}
-                    <br />
-                    Longitude: {pickupLng.toFixed(6)}
-                  </p>
+                    <p className="text-gray-600 mt-1">
+                      Garis biru menunjukkan jalur dari posisi
+                      GPS Driver menuju lokasi penjemputan Customer.
+                    </p>
 
-                  <p className="text-green-700 font-medium mt-2">
+                    <p className="font-bold text-green-700 mt-3">
+                      Rute 2: Penjemputan menuju tujuan
+                    </p>
+
+                    {validDestinations ? (
+                      <div className="text-gray-600 mt-1">
+                        <p>
+                          Titik penjemputan:
+                          {' '}
+                          {pickupLat.toFixed(6)}, {pickupLng.toFixed(6)}
+                        </p>
+
+                        {destinationPoints.map((point, index) => (
+                          <p key={index}>
+                            Tujuan {index + 1}:
+                            {' '}
+                            {point.lat.toFixed(6)}, {point.lng.toFixed(6)}
+                          </p>
+                        ))}
+
+                        <p className="mt-1">
+                          Garis hijau putus-putus menunjukkan
+                          rute dari penjemputan menuju tujuan Customer.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-orange-600 mt-1">
+                        Koordinat tujuan belum tersedia pada pesanan ini.
+                        Rute Driver menuju penjemputan tetap dapat digunakan.
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-green-700 font-medium mt-3">
                     ● Posisi Driver diperbarui otomatis melalui GPS.
                   </p>
 
                   {!routingReady && (
                     <p className="text-orange-600 mt-2">
-                      Plugin rute belum tersedia. Peta dan marker tetap dapat digunakan, tetapi garis rute otomatis belum ditampilkan.
+                      Plugin rute belum tersedia. Peta dan marker
+                      tetap dapat digunakan, tetapi garis rute otomatis
+                      belum ditampilkan.
                     </p>
                   )}
 
@@ -990,6 +1237,19 @@ export default function PesananMasuk() {
                     ).toLocaleDateString('id-ID')}
                     {' '}({b.durasi_hari} hari)
                   </p>
+
+                  {/* STATUS KOORDINAT TUJUAN */}
+                  <div className="mt-2 text-xs">
+                    {parseDestinationCoords(b.tujuan_coords).length > 0 ? (
+                      <span className="text-green-700 font-medium">
+                        ✓ Koordinat tujuan tersedia
+                      </span>
+                    ) : (
+                      <span className="text-orange-600 font-medium">
+                        ⚠ Koordinat tujuan belum tersedia
+                      </span>
+                    )}
+                  </div>
 
                   {/* RINCIAN PENDAPATAN */}
                   <div className="mt-2 bg-gray-50 p-3 rounded-lg border border-gray-200">
