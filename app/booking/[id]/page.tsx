@@ -42,6 +42,121 @@ function FormBookingContent() {
   const [tujuan, setTujuan] = useState('')
   const [lokasiTeks, setLokasiTeks] = useState('')
 
+  // =====================================================
+  // TAMBAHAN: DETEKSI PULAU CUSTOMER DARI GPS
+  // =====================================================
+
+  const [detectedIsland, setDetectedIsland] = useState('')
+  const [islandLoading, setIslandLoading] = useState(false)
+  const [islandError, setIslandError] = useState('')
+
+  const detectCustomerIsland = () => {
+    setIslandError('')
+    setDetectedIsland('')
+
+    if (!navigator.geolocation) {
+      setIslandError('Browser atau perangkat Anda tidak mendukung GPS.')
+      return
+    }
+
+    setIslandLoading(true)
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          const latitude = position.coords.latitude
+          const longitude = position.coords.longitude
+
+          // Koordinat hanya digunakan sementara untuk mencari nama pulau.
+          // Tidak disimpan ke database TravelGo.
+          const url =
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=10&addressdetails=1`
+
+          const response = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json'
+            }
+          })
+
+          if (!response.ok) {
+            throw new Error('Layanan pencarian lokasi sedang tidak tersedia.')
+          }
+
+          const result = await response.json()
+          const address = result?.address || {}
+
+          // Ambil nama pulau dari data Nominatim.
+          let islandName =
+            address.island ||
+            address.archipelago ||
+            address.island_name ||
+            ''
+
+          // Fallback khusus jika hasil wilayah secara jelas menyebut Bali.
+          if (
+            !islandName &&
+            typeof address.state === 'string' &&
+            address.state.toLowerCase().includes('bali')
+          ) {
+            islandName = 'Bali'
+          }
+
+          if (islandName) {
+            const cleanName = String(islandName)
+              .replace(/^pulau\s+/i, '')
+              .trim()
+
+            setDetectedIsland(
+              cleanName.toLowerCase().startsWith('kepulauan')
+                ? cleanName
+                : `Pulau ${cleanName}`
+            )
+
+            setIslandError('')
+          } else {
+            setIslandError(
+              'GPS berhasil dibaca, tetapi nama pulau tidak tersedia dari hasil pencarian lokasi.'
+            )
+          }
+        } catch (error: any) {
+          console.error('Gagal mendeteksi pulau:', error)
+
+          setIslandError(
+            error.message ||
+              'Gagal mendapatkan nama pulau. Silakan coba kembali.'
+          )
+        } finally {
+          setIslandLoading(false)
+        }
+      },
+      (error) => {
+        console.error('GPS Customer:', error)
+
+        let message = 'Gagal mendapatkan lokasi GPS.'
+
+        if (error.code === error.PERMISSION_DENIED) {
+          message =
+            'Izin lokasi ditolak. Aktifkan izin lokasi untuk TravelGo di browser Anda.'
+        } else if (error.code === error.POSITION_UNAVAILABLE) {
+          message =
+            'Informasi lokasi tidak tersedia. Pastikan GPS aktif.'
+        } else if (error.code === error.TIMEOUT) {
+          message =
+            'Waktu pengambilan GPS habis. Silakan coba kembali.'
+        }
+
+        setIslandError(message)
+        setIslandLoading(false)
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 20000,
+        maximumAge: 60000
+      }
+    )
+  }
+
   // KOORDINAT PENJEMPUTAN
   const [pickupLatitude, setPickupLatitude] = useState<number | null>(null)
   const [pickupLongitude, setPickupLongitude] = useState<number | null>(null)
@@ -99,7 +214,11 @@ function FormBookingContent() {
         point.lat !== null &&
         point.lng !== null &&
         Number.isFinite(Number(point.lat)) &&
-        Number.isFinite(Number(point.lng))
+        Number.isFinite(Number(point.lng)) &&
+        Number(point.lat) >= -90 &&
+        Number(point.lat) <= 90 &&
+        Number(point.lng) >= -180 &&
+        Number(point.lng) <= 180
     )
 
   // =====================================================
@@ -704,12 +823,16 @@ function FormBookingContent() {
         point.lat === null ||
         point.lng === null ||
         !Number.isFinite(Number(point.lat)) ||
-        !Number.isFinite(Number(point.lng))
+        !Number.isFinite(Number(point.lng)) ||
+        Number(point.lat) < -90 ||
+        Number(point.lat) > 90 ||
+        Number(point.lng) < -180 ||
+        Number(point.lng) > 180
     )
 
     if (invalidDestination) {
       return alert(
-        `Titik tujuan nomor ${invalidDestination.urutan} belum dipilih melalui peta.`
+        `Titik tujuan nomor ${invalidDestination.urutan} belum dipilih melalui peta atau koordinatnya tidak valid.`
       )
     }
 
@@ -902,6 +1025,52 @@ function FormBookingContent() {
                 {driver.nama_lengkap}
               </p>
             </div>
+          </div>
+
+          {/* TAMBAHAN: DETEKSI PULAU CUSTOMER */}
+          <div className="border border-indigo-200 bg-indigo-50 p-4 rounded-xl">
+            <label className="block text-sm font-bold text-indigo-900 mb-2">
+              Wilayah Customer
+            </label>
+
+            <p className="text-xs text-indigo-800 mb-3">
+              Deteksi pulau berdasarkan lokasi GPS perangkat Customer.
+              Fitur ini hanya mengambil nama pulau dan tidak mengubah lokasi penjemputan.
+            </p>
+
+            <button
+              type="button"
+              onClick={detectCustomerIsland}
+              disabled={islandLoading || saving}
+              className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 disabled:bg-gray-400"
+            >
+              {islandLoading
+                ? 'Sedang mendeteksi lokasi...'
+                : '📍 Deteksi Pulau Saya'}
+            </button>
+
+            {detectedIsland && (
+              <div className="mt-3 bg-white border border-green-200 rounded-lg p-3">
+                <p className="text-xs text-gray-500">
+                  Pulau terdeteksi:
+                </p>
+                <p className="text-lg font-bold text-green-700">
+                  ✓ {detectedIsland}
+                </p>
+              </div>
+            )}
+
+            {islandError && (
+              <p className="mt-3 text-xs text-red-600 bg-white border border-red-200 p-3 rounded-lg">
+                {islandError}
+              </p>
+            )}
+
+            <p className="text-[11px] text-gray-500 mt-3">
+              Catatan privasi: koordinat GPS digunakan sementara untuk pencarian
+              nama pulau melalui OpenStreetMap Nominatim. Koordinat deteksi pulau
+              tidak disimpan ke database booking.
+            </p>
           </div>
 
           {/* PILIH MOBIL */}
