@@ -1,7 +1,7 @@
 
 'use client'
 
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useEffect, useState, useRef } from 'react'
 import { supabase } from '../../supabase'
 import { useRouter, useParams } from 'next/navigation'
 
@@ -26,12 +26,19 @@ function FormBookingContent() {
   const [tujuan, setTujuan] = useState('')
   const [lokasiTeks, setLokasiTeks] = useState('')
 
-  // STATE KOORDINAT GPS LOKASI PENJEMPUTAN
+  // STATE KOORDINAT LOKASI PENJEMPUTAN
   const [pickupLatitude, setPickupLatitude] = useState<number | null>(null)
   const [pickupLongitude, setPickupLongitude] = useState<number | null>(null)
-  const [pickupAccuracy, setPickupAccuracy] = useState<number | null>(null)
-  const [gpsLoading, setGpsLoading] = useState(false)
-  const [gpsPermission, setGpsPermission] = useState('Belum diperiksa')
+
+  // STATE PETA
+  const [showPickupMap, setShowPickupMap] = useState(false)
+  const [mapLoading, setMapLoading] = useState(false)
+  const [mapDraftLatitude, setMapDraftLatitude] = useState<number | null>(null)
+  const [mapDraftLongitude, setMapDraftLongitude] = useState<number | null>(null)
+
+  const mapContainerRef = useRef<HTMLDivElement | null>(null)
+  const leafletMapRef = useRef<any>(null)
+  const leafletMarkerRef = useRef<any>(null)
 
   // STATE DURASI
   const [paketDurasi, setPaketDurasi] = useState('8')
@@ -82,129 +89,185 @@ function FormBookingContent() {
   }
 
   // =====================================================
-  // AMBIL KOORDINAT GPS LOKASI PENJEMPUTAN
+  // BUKA PETA PILIH LOKASI
   // =====================================================
 
-  const getPickupLocation = () => {
-    // Reset pesan sebelumnya
+  const openPickupMap = () => {
     setPesan('')
 
-    // Periksa HTTPS
-    if (!window.isSecureContext) {
-      setGpsPermission('Tidak aman')
+    // Jika sebelumnya sudah memilih titik,
+    // tampilkan kembali titik tersebut.
+    setMapDraftLatitude(pickupLatitude)
+    setMapDraftLongitude(pickupLongitude)
 
-      setPesan(
-        'GPS membutuhkan koneksi HTTPS. Silakan buka TravelGo melalui alamat https://travel-go-ifr3.vercel.app'
-      )
-
-      return
-    }
-
-    // Periksa dukungan GPS
-    if (!navigator.geolocation) {
-      setGpsPermission('Tidak didukung')
-
-      setPesan(
-        'Browser tidak mendukung fitur GPS. Silakan gunakan Google Chrome terbaru.'
-      )
-
-      return
-    }
-
-    if (gpsLoading) return
-
-    setGpsLoading(true)
-    setPesan('Sedang meminta izin dan mengambil koordinat GPS...')
-
-    // PENTING:
-    // getCurrentPosition dipanggil langsung dari klik tombol.
-    // Jangan menunggu permissions.query terlebih dahulu karena
-    // dapat menyebabkan interaksi pengguna tidak lagi aktif.
-
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const latitude = position.coords.latitude
-        const longitude = position.coords.longitude
-        const accuracy = position.coords.accuracy
-
-        if (
-          !Number.isFinite(latitude) ||
-          !Number.isFinite(longitude) ||
-          latitude < -90 ||
-          latitude > 90 ||
-          longitude < -180 ||
-          longitude > 180
-        ) {
-          setGpsLoading(false)
-          setGpsPermission('Koordinat tidak valid')
-          setPesan('Koordinat GPS tidak valid. Silakan coba kembali.')
-          return
-        }
-
-        setPickupLatitude(latitude)
-        setPickupLongitude(longitude)
-        setPickupAccuracy(accuracy)
-
-        setGpsLoading(false)
-        setGpsPermission('Diizinkan')
-
-        setPesan(
-          `GPS berhasil diambil. Akurasi sekitar ${Math.round(accuracy)} meter.`
-        )
-
-        console.log('GPS lokasi penjemputan:', {
-          latitude,
-          longitude,
-          accuracy
-        })
-      },
-
-      (error) => {
-        setGpsLoading(false)
-
-        let message = ''
-
-        if (error.code === 1) {
-          setGpsPermission('Ditolak')
-
-          message =
-            'Izin lokasi ditolak atau diblokir oleh Chrome. Buka pengaturan situs TravelGo, pilih Lokasi, lalu ubah menjadi Izinkan. Periksa juga izin lokasi aplikasi Chrome di Pengaturan Android.'
-        } else if (error.code === 2) {
-          setGpsPermission('Lokasi tidak tersedia')
-
-          message =
-            'Lokasi tidak tersedia. Aktifkan GPS HP, layanan lokasi Android, dan coba kembali di tempat terbuka.'
-        } else if (error.code === 3) {
-          setGpsPermission('Waktu habis')
-
-          message =
-            'GPS terlalu lama merespons. Pastikan GPS aktif dan coba kembali di tempat terbuka.'
-        } else {
-          setGpsPermission('Terjadi kesalahan')
-
-          message =
-            'Terjadi kesalahan saat mengambil koordinat GPS. Silakan coba kembali.'
-        }
-
-        setPesan(message)
-
-        console.error('Kesalahan GPS:', {
-          code: error.code,
-          message: error.message
-        })
-      },
-
-      {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 30000
-      }
-    )
+    setShowPickupMap(true)
   }
 
   // =====================================================
-  // JIKA ALAMAT PENJEMPUTAN DIUBAH
-  // KOORDINAT HARUS DIAMBIL ULANG
+  // INISIALISASI LEAFLET
+  // =====================================================
+
+  useEffect(() => {
+    if (!showPickupMap || !mapContainerRef.current) return
+
+    let cancelled = false
+    let map: any = null
+    let marker: any = null
+
+    const initializeMap = async () => {
+      try {
+        setMapLoading(true)
+
+        // Memuat CSS Leaflet
+        if (!document.querySelector('#travelgo-leaflet-css')) {
+          const link = document.createElement('link')
+          link.id = 'travelgo-leaflet-css'
+          link.rel = 'stylesheet'
+          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'
+          document.head.appendChild(link)
+        }
+
+        // Memuat Leaflet hanya di browser
+        const leafletModule = await import('leaflet')
+        const L = leafletModule.default
+
+        if (cancelled || !mapContainerRef.current) return
+
+        // Ikon pin peta
+        const pickupIcon = L.icon({
+          iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+          iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+          shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+          iconSize: [25, 41],
+          iconAnchor: [12, 41],
+          popupAnchor: [1, -34],
+          shadowSize: [41, 41]
+        })
+
+        // Pusat awal peta Indonesia.
+        // Tidak menggunakan GPS Customer.
+        const initialCenter: [number, number] =
+          mapDraftLatitude !== null && mapDraftLongitude !== null
+            ? [mapDraftLatitude, mapDraftLongitude]
+            : [-2.5, 118]
+
+        const initialZoom =
+          mapDraftLatitude !== null && mapDraftLongitude !== null
+            ? 16
+            : 5
+
+        map = L.map(mapContainerRef.current, {
+          center: initialCenter,
+          zoom: initialZoom
+        })
+
+        leafletMapRef.current = map
+
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors',
+          maxZoom: 19
+        }).addTo(map)
+
+        // Fungsi membuat atau memindahkan pin
+        const updateMarker = (lat: number, lng: number) => {
+          if (!map) return
+
+          setMapDraftLatitude(lat)
+          setMapDraftLongitude(lng)
+
+          if (!marker) {
+            marker = L.marker([lat, lng], {
+              icon: pickupIcon,
+              draggable: true
+            }).addTo(map)
+
+            marker.bindPopup('Lokasi Penjemputan Customer').openPopup()
+
+            marker.on('dragend', () => {
+              const position = marker.getLatLng()
+
+              setMapDraftLatitude(position.lat)
+              setMapDraftLongitude(position.lng)
+            })
+
+            leafletMarkerRef.current = marker
+          } else {
+            marker.setLatLng([lat, lng])
+          }
+        }
+
+        // Tampilkan pin jika sebelumnya sudah ada pilihan
+        if (mapDraftLatitude !== null && mapDraftLongitude !== null) {
+          updateMarker(mapDraftLatitude, mapDraftLongitude)
+        }
+
+        // Customer mengetuk peta untuk menentukan titik jemput
+        map.on('click', (event: any) => {
+          updateMarker(
+            event.latlng.lat,
+            event.latlng.lng
+          )
+        })
+
+        // Memastikan ukuran peta sesuai dengan modal
+        requestAnimationFrame(() => {
+          if (!cancelled && map) {
+            map.invalidateSize()
+          }
+        })
+
+        setMapLoading(false)
+
+      } catch (error) {
+        console.error('Gagal memuat peta:', error)
+        setMapLoading(false)
+        setPesan('Peta gagal dimuat. Periksa koneksi internet dan coba kembali.')
+      }
+    }
+
+    initializeMap()
+
+    return () => {
+      cancelled = true
+
+      if (map) {
+        map.remove()
+      }
+
+      leafletMapRef.current = null
+      leafletMarkerRef.current = null
+    }
+  }, [showPickupMap])
+
+  // =====================================================
+  // KONFIRMASI TITIK DARI PETA
+  // =====================================================
+
+  const confirmPickupLocation = () => {
+    if (
+      mapDraftLatitude === null ||
+      mapDraftLongitude === null
+    ) {
+      alert('Silakan ketuk peta terlebih dahulu untuk menentukan titik penjemputan.')
+      return
+    }
+
+    setPickupLatitude(mapDraftLatitude)
+    setPickupLongitude(mapDraftLongitude)
+
+    setShowPickupMap(false)
+
+    setPesan('Titik penjemputan berhasil dipilih dari peta.')
+
+    console.log('Titik jemput pilihan Customer:', {
+      latitude: mapDraftLatitude,
+      longitude: mapDraftLongitude
+    })
+  }
+
+  // =====================================================
+  // JIKA ALAMAT TEKS DIUBAH
+  // KOORDINAT LAMA DIRESET AGAR TIDAK SALAH LOKASI
   // =====================================================
 
   const handleLokasiChange = (value: string) => {
@@ -212,9 +275,10 @@ function FormBookingContent() {
 
     setPickupLatitude(null)
     setPickupLongitude(null)
-    setPickupAccuracy(null)
 
-    setGpsPermission('Belum diperiksa')
+    setMapDraftLatitude(null)
+    setMapDraftLongitude(null)
+
     setPesan('')
   }
 
@@ -460,7 +524,7 @@ function FormBookingContent() {
   }
 
   // =====================================================
-  // SIMPAN BOOKING + KOORDINAT GPS
+  // SIMPAN BOOKING + KOORDINAT PILIHAN PETA
   // =====================================================
 
   const handleBooking = async (e: React.FormEvent) => {
@@ -483,7 +547,7 @@ function FormBookingContent() {
       pickupLongitude === null
     ) {
       return alert(
-        'Koordinat GPS lokasi penjemputan belum diambil. Tekan tombol Ambil Koordinat GPS terlebih dahulu.'
+        'Tentukan titik lokasi penjemputan melalui peta terlebih dahulu.'
       )
     }
 
@@ -533,7 +597,7 @@ function FormBookingContent() {
           tujuan: tujuan,
           lokasi_jemput: lokasiTeks,
 
-          // KOORDINAT GPS CUSTOMER
+          // KOORDINAT DARI PIN PETA
           lokasi_jemput_lat: pickupLatitude,
           lokasi_jemput_lng: pickupLongitude,
 
@@ -577,7 +641,7 @@ function FormBookingContent() {
       }
 
       setPesan(
-        'Booking berhasil! Koordinat penjemputan sudah tersimpan. Mengarahkan ke pembayaran...'
+        'Booking berhasil! Titik penjemputan dari peta sudah tersimpan. Mengarahkan ke pembayaran...'
       )
 
       setTimeout(() => {
@@ -782,57 +846,45 @@ function FormBookingContent() {
             />
 
             <p className="text-xs text-gray-500 mt-1">
-              Masukkan alamat lengkap lokasi Customer yang akan dijemput.
+              Masukkan alamat atau keterangan lokasi penjemputan Customer.
             </p>
 
-            {/* TOMBOL GPS */}
+            {/* TOMBOL BUKA PETA */}
             <button
               type="button"
-              onClick={getPickupLocation}
-              disabled={gpsLoading || saving}
+              onClick={openPickupMap}
+              disabled={saving}
               className="w-full mt-3 bg-blue-600 text-white py-3 rounded-xl font-bold hover:bg-blue-700 disabled:bg-gray-400"
             >
-              {gpsLoading
-                ? '⏳ Sedang Mengambil Koordinat GPS...'
-                : '📍 Ambil Koordinat GPS Lokasi Penjemputan'}
+              🗺️ Pilih Titik Jemput di Peta
             </button>
 
-            {/* STATUS IZIN GPS */}
-            <div className="mt-2 text-xs text-gray-600">
-              Status izin GPS: <strong>{gpsPermission}</strong>
-            </div>
-
-            {/* STATUS KOORDINAT */}
+            {/* KOORDINAT TERPILIH */}
             {pickupLatitude !== null &&
               pickupLongitude !== null && (
                 <div className="mt-3 bg-green-50 border border-green-200 rounded-xl p-3">
 
                   <p className="text-sm font-bold text-green-700">
-                    ✓ Koordinat GPS berhasil diambil
+                    ✓ Titik penjemputan berhasil dipilih
                   </p>
 
                   <div className="text-xs text-gray-700 mt-2">
                     Latitude: {pickupLatitude.toFixed(8)}
                     <br />
                     Longitude: {pickupLongitude.toFixed(8)}
-                    <br />
-                    Akurasi GPS:{' '}
-                    {pickupAccuracy !== null
-                      ? `${Math.round(pickupAccuracy)} meter`
-                      : '-'}
                   </div>
 
                   <p className="text-xs text-green-700 mt-2">
-                    Koordinat ini akan disimpan ke booking dan digunakan Driver untuk menuju lokasi penjemputan.
+                    Titik ini akan digunakan Driver untuk menuju lokasi penjemputan.
                   </p>
 
                   <button
                     type="button"
-                    onClick={getPickupLocation}
-                    disabled={gpsLoading || saving}
+                    onClick={openPickupMap}
+                    disabled={saving}
                     className="text-xs text-blue-700 font-bold underline mt-2"
                   >
-                    Ambil ulang koordinat GPS
+                    Ubah titik lokasi
                   </button>
 
                 </div>
@@ -841,10 +893,111 @@ function FormBookingContent() {
             {pickupLatitude === null &&
               pickupLongitude === null && (
                 <p className="text-xs text-orange-600 mt-2">
-                  ⚠️ Koordinat GPS belum diambil. Booking belum dapat dikonfirmasi.
+                  ⚠️ Titik jemput belum dipilih. Silakan tentukan lokasi melalui peta.
                 </p>
               )}
           </div>
+
+          {/* MODAL PETA */}
+          {showPickupMap && (
+            <div className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-3 md:p-6">
+
+              <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden">
+
+                <div className="p-4 border-b flex items-center justify-between">
+                  <div>
+                    <h2 className="font-bold text-lg">
+                      Pilih Titik Penjemputan
+                    </h2>
+
+                    <p className="text-xs text-gray-500 mt-1">
+                      Ketuk peta atau geser pin ke lokasi yang diinginkan.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowPickupMap(false)}
+                    className="text-gray-500 text-2xl font-bold px-2"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="p-3">
+
+                  <div className="bg-blue-50 text-blue-800 p-3 rounded-lg text-xs mb-3">
+                    📍 Pilih lokasi rumah, hotel, bandara, terminal, atau titik penjemputan lainnya.
+                    Peta tidak menggunakan GPS Customer.
+                  </div>
+
+                  <div
+                    ref={mapContainerRef}
+                    className="w-full rounded-xl border border-gray-300"
+                    style={{
+                      height: '420px',
+                      minHeight: '300px',
+                      zIndex: 1
+                    }}
+                  />
+
+                  {mapLoading && (
+                    <p className="text-center text-sm text-blue-600 mt-3">
+                      Memuat peta...
+                    </p>
+                  )}
+
+                  {mapDraftLatitude !== null &&
+                    mapDraftLongitude !== null && (
+                      <div className="mt-3 bg-gray-50 border rounded-lg p-3 text-xs">
+                        <strong className="text-green-700">
+                          Titik yang dipilih:
+                        </strong>
+
+                        <div className="mt-1">
+                          Latitude: {mapDraftLatitude.toFixed(8)}
+                          <br />
+                          Longitude: {mapDraftLongitude.toFixed(8)}
+                        </div>
+                      </div>
+                    )}
+
+                  {mapDraftLatitude === null &&
+                    mapDraftLongitude === null && (
+                      <p className="text-xs text-orange-600 mt-3">
+                        Belum ada titik dipilih. Ketuk lokasi pada peta untuk memasang pin.
+                      </p>
+                    )}
+
+                  <div className="grid grid-cols-2 gap-3 mt-4">
+
+                    <button
+                      type="button"
+                      onClick={() => setShowPickupMap(false)}
+                      className="py-3 rounded-xl border border-gray-300 font-bold text-gray-600"
+                    >
+                      Batal
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={confirmPickupLocation}
+                      disabled={
+                        mapLoading ||
+                        mapDraftLatitude === null ||
+                        mapDraftLongitude === null
+                      }
+                      className="py-3 rounded-xl bg-green-600 text-white font-bold hover:bg-green-700 disabled:bg-gray-400"
+                    >
+                      ✓ Gunakan Lokasi Ini
+                    </button>
+
+                  </div>
+
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* TUJUAN */}
           <div>
@@ -1084,7 +1237,7 @@ function FormBookingContent() {
             type="submit"
             disabled={
               saving ||
-              gpsLoading ||
+              mapLoading ||
               cars.length === 0 ||
               !checkAvailability() ||
               pickupLatitude === null ||
