@@ -19,37 +19,42 @@ function FormBookingContent() {
   const [customer, setCustomer] = useState<any>(null)
   const [cars, setCars] = useState<any[]>([])
 
-  // State Form
+  // STATE FORM
   const [selectedCar, setSelectedCar] = useState<any>(null)
   const [tanggalMulai, setTanggalMulai] = useState('')
   const [jamJemput, setJamJemput] = useState('')
   const [tujuan, setTujuan] = useState('')
   const [lokasiTeks, setLokasiTeks] = useState('')
 
-  // State Koordinat GPS Lokasi Penjemputan
+  // STATE KOORDINAT GPS LOKASI PENJEMPUTAN
   const [pickupLatitude, setPickupLatitude] = useState<number | null>(null)
   const [pickupLongitude, setPickupLongitude] = useState<number | null>(null)
   const [pickupAccuracy, setPickupAccuracy] = useState<number | null>(null)
   const [gpsLoading, setGpsLoading] = useState(false)
+  const [gpsPermission, setGpsPermission] = useState('Belum diperiksa')
 
-  // State Durasi
+  // STATE DURASI
   const [paketDurasi, setPaketDurasi] = useState('8')
   const [jumlahHari, setJumlahHari] = useState('1')
 
-  // State Tanggal Selesai
+  // STATE TANGGAL SELESAI
   const [tanggalSelesai, setTanggalSelesai] = useState('')
   const [jamSelesai, setJamSelesai] = useState('')
 
-  // State untuk membatasi tanggal dan jam
+  // STATE PEMBATASAN TANGGAL DAN JAM
   const [minDate, setMinDate] = useState('')
   const [minTime, setMinTime] = useState('')
 
-  // State untuk menyimpan semua jadwal aktif driver
+  // STATE JADWAL AKTIF DRIVER
   const [driverBookings, setDriverBookings] = useState<any[]>([])
 
-  // State Pembayaran DP
+  // STATE PEMBAYARAN DP
   const [metodePembayaran, setMetodePembayaran] = useState<'full' | 'dp'>('full')
   const [persenDp, setPersenDp] = useState('30')
+
+  // =====================================================
+  // FORMAT MATA UANG
+  // =====================================================
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('id-ID', {
@@ -61,6 +66,7 @@ function FormBookingContent() {
 
   const getAdminFee = () => {
     const feeIDR = 15000
+
     const rates = {
       IDR: 1,
       USD: 16000,
@@ -71,6 +77,7 @@ function FormBookingContent() {
     }
 
     const rate = rates[driverCurrency as keyof typeof rates] || 1
+
     return Math.ceil(feeIDR / rate)
   }
 
@@ -79,18 +86,40 @@ function FormBookingContent() {
   // =====================================================
 
   const getPickupLocation = () => {
-    if (!navigator.geolocation) {
-      alert('Browser tidak mendukung fitur GPS.')
+    // Reset pesan sebelumnya
+    setPesan('')
+
+    // Periksa HTTPS
+    if (!window.isSecureContext) {
+      setGpsPermission('Tidak aman')
+
+      setPesan(
+        'GPS membutuhkan koneksi HTTPS. Silakan buka TravelGo melalui alamat https://travel-go-ifr3.vercel.app'
+      )
+
       return
     }
 
-    if (!window.isSecureContext) {
-      alert('GPS membutuhkan koneksi HTTPS. Silakan buka website melalui HTTPS.')
+    // Periksa dukungan GPS
+    if (!navigator.geolocation) {
+      setGpsPermission('Tidak didukung')
+
+      setPesan(
+        'Browser tidak mendukung fitur GPS. Silakan gunakan Google Chrome terbaru.'
+      )
+
       return
     }
+
+    if (gpsLoading) return
 
     setGpsLoading(true)
-    setPesan('Sedang mengambil koordinat GPS...')
+    setPesan('Sedang meminta izin dan mengambil koordinat GPS...')
+
+    // PENTING:
+    // getCurrentPosition dipanggil langsung dari klik tombol.
+    // Jangan menunggu permissions.query terlebih dahulu karena
+    // dapat menyebabkan interaksi pengguna tidak lagi aktif.
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
@@ -107,6 +136,7 @@ function FormBookingContent() {
           longitude > 180
         ) {
           setGpsLoading(false)
+          setGpsPermission('Koordinat tidak valid')
           setPesan('Koordinat GPS tidak valid. Silakan coba kembali.')
           return
         }
@@ -116,7 +146,11 @@ function FormBookingContent() {
         setPickupAccuracy(accuracy)
 
         setGpsLoading(false)
-        setPesan('Koordinat GPS lokasi penjemputan berhasil diambil.')
+        setGpsPermission('Diizinkan')
+
+        setPesan(
+          `GPS berhasil diambil. Akurasi sekitar ${Math.round(accuracy)} meter.`
+        )
 
         console.log('GPS lokasi penjemputan:', {
           latitude,
@@ -124,37 +158,64 @@ function FormBookingContent() {
           accuracy
         })
       },
+
       (error) => {
         setGpsLoading(false)
 
-        let message = 'Gagal mengambil lokasi GPS.'
+        let message = ''
 
         if (error.code === 1) {
-          message = 'Izin lokasi ditolak. Izinkan akses lokasi untuk website TravelGo.'
+          setGpsPermission('Ditolak')
+
+          message =
+            'Izin lokasi ditolak atau diblokir oleh Chrome. Buka pengaturan situs TravelGo, pilih Lokasi, lalu ubah menjadi Izinkan. Periksa juga izin lokasi aplikasi Chrome di Pengaturan Android.'
         } else if (error.code === 2) {
-          message = 'Lokasi tidak tersedia. Aktifkan GPS atau layanan lokasi HP.'
+          setGpsPermission('Lokasi tidak tersedia')
+
+          message =
+            'Lokasi tidak tersedia. Aktifkan GPS HP, layanan lokasi Android, dan coba kembali di tempat terbuka.'
         } else if (error.code === 3) {
-          message = 'GPS terlalu lama merespons. Coba kembali di tempat terbuka.'
+          setGpsPermission('Waktu habis')
+
+          message =
+            'GPS terlalu lama merespons. Pastikan GPS aktif dan coba kembali di tempat terbuka.'
+        } else {
+          setGpsPermission('Terjadi kesalahan')
+
+          message =
+            'Terjadi kesalahan saat mengambil koordinat GPS. Silakan coba kembali.'
         }
 
         setPesan(message)
-        alert(message)
+
+        console.error('Kesalahan GPS:', {
+          code: error.code,
+          message: error.message
+        })
       },
+
       {
         enableHighAccuracy: true,
         maximumAge: 0,
-        timeout: 20000
+        timeout: 30000
       }
     )
   }
 
-  // Jika alamat penjemputan diubah, koordinat harus diambil ulang
+  // =====================================================
+  // JIKA ALAMAT PENJEMPUTAN DIUBAH
+  // KOORDINAT HARUS DIAMBIL ULANG
+  // =====================================================
+
   const handleLokasiChange = (value: string) => {
     setLokasiTeks(value)
 
     setPickupLatitude(null)
     setPickupLongitude(null)
     setPickupAccuracy(null)
+
+    setGpsPermission('Belum diperiksa')
+    setPesan('')
   }
 
   // =====================================================
@@ -163,53 +224,76 @@ function FormBookingContent() {
 
   useEffect(() => {
     const fetchData = async () => {
-      const {
-        data: { session }
-      } = await supabase.auth.getSession()
+      try {
+        const {
+          data: { session },
+          error: sessionError
+        } = await supabase.auth.getSession()
 
-      if (!session) {
-        router.push('/login')
-        return
-      }
-
-      setCustomer(session.user)
-
-      const { data: driverData } = await supabase
-        .from('driver_profiles')
-        .select('*')
-        .eq('id', driverId)
-        .single()
-
-      setDriver(driverData)
-      setDriverCurrency(driverData?.mata_uang || 'IDR')
-
-      const { data: carsData } = await supabase
-        .from('driver_cars')
-        .select('*')
-        .eq('driver_id', driverId)
-
-      if (carsData) {
-        setCars(carsData)
-
-        if (carsData.length > 0) {
-          setSelectedCar(carsData[0])
+        if (sessionError) {
+          console.error('Gagal mengambil sesi:', sessionError)
         }
+
+        if (!session) {
+          router.push('/login')
+          return
+        }
+
+        setCustomer(session.user)
+
+        const { data: driverData, error: driverError } = await supabase
+          .from('driver_profiles')
+          .select('*')
+          .eq('id', driverId)
+          .single()
+
+        if (driverError) {
+          console.error('Gagal mengambil data driver:', driverError)
+        }
+
+        setDriver(driverData)
+        setDriverCurrency(driverData?.mata_uang || 'IDR')
+
+        const { data: carsData, error: carsError } = await supabase
+          .from('driver_cars')
+          .select('*')
+          .eq('driver_id', driverId)
+
+        if (carsError) {
+          console.error('Gagal mengambil mobil:', carsError)
+        }
+
+        if (carsData) {
+          setCars(carsData)
+
+          if (carsData.length > 0) {
+            setSelectedCar(carsData[0])
+          }
+        }
+
+        const today = new Date()
+        const todayString =
+          `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+
+        const { data: bookingsData, error: bookingsError } = await supabase
+          .from('bookings')
+          .select('*')
+          .eq('driver_id', driverId)
+          .in('status', ['pending', 'diterima'])
+          .gte('tanggal_selesai', todayString)
+
+        if (bookingsError) {
+          console.error('Gagal mengambil jadwal driver:', bookingsError)
+        }
+
+        if (bookingsData) {
+          setDriverBookings(bookingsData)
+        }
+      } catch (error) {
+        console.error('Kesalahan memuat form:', error)
+      } finally {
+        setLoading(false)
       }
-
-      const today = new Date().toISOString().split('T')[0]
-
-      const { data: bookingsData } = await supabase
-        .from('bookings')
-        .select('*')
-        .eq('driver_id', driverId)
-        .in('status', ['pending', 'diterima'])
-        .gte('tanggal_selesai', today)
-
-      if (bookingsData) {
-        setDriverBookings(bookingsData)
-      }
-
-      setLoading(false)
     }
 
     fetchData()
@@ -234,7 +318,7 @@ function FormBookingContent() {
     let latestEnd = new Date(0)
 
     driverBookings.forEach((b) => {
-      let bEnd =
+      const bEnd =
         b.tanggal_selesai && b.jam_selesai
           ? new Date(`${b.tanggal_selesai}T${b.jam_selesai}`)
           : new Date(
@@ -275,7 +359,7 @@ function FormBookingContent() {
       return
     }
 
-    let totalDurasiJam =
+    const totalDurasiJam =
       paketDurasi === '8'
         ? 8
         : paketDurasi === '12'
@@ -323,8 +407,8 @@ function FormBookingContent() {
 
     const startBooking = new Date(`${tanggalMulai}T${jamJemput}:00`)
 
-    for (let b of driverBookings) {
-      let bEnd =
+    for (const b of driverBookings) {
+      const bEnd =
         b.tanggal_selesai && b.jam_selesai
           ? new Date(`${b.tanggal_selesai}T${b.jam_selesai}:00`)
           : new Date(
@@ -387,7 +471,7 @@ function FormBookingContent() {
     }
 
     if (!selectedCar) {
-      return alert('Pilih mobil terlebih dahulu')
+      return alert('Pilih mobil terlebih dahulu.')
     }
 
     if (!lokasiTeks.trim()) {
@@ -409,6 +493,10 @@ function FormBookingContent() {
       )
     }
 
+    if (!tanggalMulai || !jamJemput || !tanggalSelesai || !jamSelesai) {
+      return alert('Lengkapi tanggal dan jam penjemputan terlebih dahulu.')
+    }
+
     setSaving(true)
     setPesan('Sedang menyimpan booking...')
 
@@ -425,12 +513,11 @@ function FormBookingContent() {
           ? calculateRemaining()
           : 0
 
-      let totalJam =
+      const totalJam =
         paketDurasi === 'harian'
           ? 24 * parseInt(jumlahHari || '1')
           : parseInt(paketDurasi)
 
-      // Simpan booking beserta koordinat lokasi penjemputan
       const { data, error } = await supabase
         .from('bookings')
         .insert({
@@ -474,10 +561,12 @@ function FormBookingContent() {
         return
       }
 
-      // Pastikan koordinat benar-benar tersimpan
+      // PERIKSA KOORDINAT YANG DIKEMBALIKAN SUPABASE
       if (
         data.lokasi_jemput_lat === null ||
-        data.lokasi_jemput_lng === null
+        data.lokasi_jemput_lat === undefined ||
+        data.lokasi_jemput_lng === null ||
+        data.lokasi_jemput_lng === undefined
       ) {
         setPesan(
           'Booking tersimpan, tetapi koordinat lokasi tidak terbaca. Hubungi admin sebelum pembayaran.'
@@ -708,6 +797,11 @@ function FormBookingContent() {
                 : '📍 Ambil Koordinat GPS Lokasi Penjemputan'}
             </button>
 
+            {/* STATUS IZIN GPS */}
+            <div className="mt-2 text-xs text-gray-600">
+              Status izin GPS: <strong>{gpsPermission}</strong>
+            </div>
+
             {/* STATUS KOORDINAT */}
             {pickupLatitude !== null &&
               pickupLongitude !== null && (
@@ -828,7 +922,7 @@ function FormBookingContent() {
                   onChange={(e) => setJumlahHari(e.target.value)}
                   className="w-full border p-2 rounded-lg bg-white"
                 >
-                  {[1,2,3,4,5,6,7,8,9,10].map((num) => (
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
                     <option key={num} value={num}>
                       {num} Hari
                     </option>
@@ -1013,10 +1107,17 @@ function FormBookingContent() {
 
         </form>
 
+        {/* PESAN STATUS */}
         {pesan && (
-          <p className="mt-4 text-center font-medium text-green-600 bg-green-50 p-3 rounded-lg">
+          <div className={`mt-4 text-center font-medium p-3 rounded-lg text-sm ${
+            pesan.toLowerCase().includes('berhasil')
+              ? 'text-green-700 bg-green-50'
+              : pesan.toLowerCase().includes('menyimpan')
+                ? 'text-blue-700 bg-blue-50'
+                : 'text-red-700 bg-red-50'
+          }`}>
             {pesan}
-          </p>
+          </div>
         )}
 
       </div>
