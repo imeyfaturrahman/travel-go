@@ -42,121 +42,6 @@ function FormBookingContent() {
   const [tujuan, setTujuan] = useState('')
   const [lokasiTeks, setLokasiTeks] = useState('')
 
-  // =====================================================
-  // TAMBAHAN: DETEKSI PULAU CUSTOMER DARI GPS
-  // =====================================================
-
-  const [detectedIsland, setDetectedIsland] = useState('')
-  const [islandLoading, setIslandLoading] = useState(false)
-  const [islandError, setIslandError] = useState('')
-
-  const detectCustomerIsland = () => {
-    setIslandError('')
-    setDetectedIsland('')
-
-    if (!navigator.geolocation) {
-      setIslandError('Browser atau perangkat Anda tidak mendukung GPS.')
-      return
-    }
-
-    setIslandLoading(true)
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        try {
-          const latitude = position.coords.latitude
-          const longitude = position.coords.longitude
-
-          // Koordinat hanya digunakan sementara untuk mencari nama pulau.
-          // Tidak disimpan ke database TravelGo.
-          const url =
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&zoom=10&addressdetails=1`
-
-          const response = await fetch(url, {
-            method: 'GET',
-            headers: {
-              Accept: 'application/json'
-            }
-          })
-
-          if (!response.ok) {
-            throw new Error('Layanan pencarian lokasi sedang tidak tersedia.')
-          }
-
-          const result = await response.json()
-          const address = result?.address || {}
-
-          // Ambil nama pulau dari data Nominatim.
-          let islandName =
-            address.island ||
-            address.archipelago ||
-            address.island_name ||
-            ''
-
-          // Fallback khusus jika hasil wilayah secara jelas menyebut Bali.
-          if (
-            !islandName &&
-            typeof address.state === 'string' &&
-            address.state.toLowerCase().includes('bali')
-          ) {
-            islandName = 'Bali'
-          }
-
-          if (islandName) {
-            const cleanName = String(islandName)
-              .replace(/^pulau\s+/i, '')
-              .trim()
-
-            setDetectedIsland(
-              cleanName.toLowerCase().startsWith('kepulauan')
-                ? cleanName
-                : `Pulau ${cleanName}`
-            )
-
-            setIslandError('')
-          } else {
-            setIslandError(
-              'GPS berhasil dibaca, tetapi nama pulau tidak tersedia dari hasil pencarian lokasi.'
-            )
-          }
-        } catch (error: any) {
-          console.error('Gagal mendeteksi pulau:', error)
-
-          setIslandError(
-            error.message ||
-              'Gagal mendapatkan nama pulau. Silakan coba kembali.'
-          )
-        } finally {
-          setIslandLoading(false)
-        }
-      },
-      (error) => {
-        console.error('GPS Customer:', error)
-
-        let message = 'Gagal mendapatkan lokasi GPS.'
-
-        if (error.code === error.PERMISSION_DENIED) {
-          message =
-            'Izin lokasi ditolak. Aktifkan izin lokasi untuk TravelGo di browser Anda.'
-        } else if (error.code === error.POSITION_UNAVAILABLE) {
-          message =
-            'Informasi lokasi tidak tersedia. Pastikan GPS aktif.'
-        } else if (error.code === error.TIMEOUT) {
-          message =
-            'Waktu pengambilan GPS habis. Silakan coba kembali.'
-        }
-
-        setIslandError(message)
-        setIslandLoading(false)
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 20000,
-        maximumAge: 60000
-      }
-    )
-  }
-
   // KOORDINAT PENJEMPUTAN
   const [pickupLatitude, setPickupLatitude] = useState<number | null>(null)
   const [pickupLongitude, setPickupLongitude] = useState<number | null>(null)
@@ -222,6 +107,54 @@ function FormBookingContent() {
     )
 
   // =====================================================
+  // AMBIL KOORDINAT GPS CUSTOMER
+  // GPS HANYA UNTUK MENGARAHKAN PETA
+  // CUSTOMER TETAP MEMILIH TITIK SECARA MANUAL
+  // =====================================================
+
+  const getCurrentGPS = (): Promise<{
+    lat: number
+    lng: number
+  }> => {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error('Browser tidak mendukung GPS.'))
+        return
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({
+            lat: position.coords.latitude,
+            lng: position.coords.longitude
+          })
+        },
+        (error) => {
+          let message = 'Gagal mendapatkan lokasi GPS.'
+
+          if (error.code === error.PERMISSION_DENIED) {
+            message =
+              'Izin lokasi ditolak. Aktifkan izin lokasi pada browser Anda.'
+          } else if (error.code === error.POSITION_UNAVAILABLE) {
+            message =
+              'Lokasi GPS tidak tersedia. Pastikan layanan lokasi perangkat aktif.'
+          } else if (error.code === error.TIMEOUT) {
+            message =
+              'Pengambilan GPS terlalu lama. Silakan coba kembali.'
+          }
+
+          reject(new Error(message))
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 20000,
+          maximumAge: 10000
+        }
+      )
+    })
+  }
+
+  // =====================================================
   // FORMAT MATA UANG
   // =====================================================
 
@@ -251,22 +184,45 @@ function FormBookingContent() {
   }
 
   // =====================================================
-  // BUKA PETA PENJEMPUTAN
+  // BUKA PETA PENJEMPUTAN DENGAN GPS CUSTOMER
   // =====================================================
 
-  const openPickupMap = () => {
+  const openPickupMap = async () => {
     setPesan('')
     setMapType('pickup')
-    setMapDraftLatitude(pickupLatitude)
-    setMapDraftLongitude(pickupLongitude)
-    setShowPickupMap(true)
+
+    try {
+      // Ambil GPS Customer terlebih dahulu.
+      const gps = await getCurrentGPS()
+
+      // GPS menjadi posisi awal peta dan pin awal.
+      setMapDraftLatitude(gps.lat)
+      setMapDraftLongitude(gps.lng)
+
+      setShowPickupMap(true)
+
+      console.log('GPS awal penjemputan:', gps)
+    } catch (error: any) {
+      console.error('GPS penjemputan:', error)
+
+      // Jika GPS gagal, gunakan koordinat yang pernah dipilih.
+      setMapDraftLatitude(pickupLatitude)
+      setMapDraftLongitude(pickupLongitude)
+
+      setPesan(
+        error.message ||
+          'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.'
+      )
+
+      setShowPickupMap(true)
+    }
   }
 
   // =====================================================
-  // BUKA PETA TUJUAN BERDASARKAN NOMOR URUT
+  // BUKA PETA TUJUAN DENGAN GPS CUSTOMER
   // =====================================================
 
-  const openDestinationMap = (index: number) => {
+  const openDestinationMap = async (index: number) => {
     const point = destinationPoints[index]
 
     if (!point) return
@@ -274,9 +230,32 @@ function FormBookingContent() {
     setPesan('')
     setMapType('destination')
     setMapTargetIndex(index)
-    setMapDraftLatitude(point.lat)
-    setMapDraftLongitude(point.lng)
-    setShowPickupMap(true)
+
+    try {
+      // Ambil GPS Customer terlebih dahulu.
+      const gps = await getCurrentGPS()
+
+      // GPS menjadi posisi awal peta dan pin awal.
+      setMapDraftLatitude(gps.lat)
+      setMapDraftLongitude(gps.lng)
+
+      setShowPickupMap(true)
+
+      console.log(`GPS awal tujuan ${index + 1}:`, gps)
+    } catch (error: any) {
+      console.error('GPS tujuan:', error)
+
+      // Jika GPS gagal, gunakan koordinat tujuan sebelumnya.
+      setMapDraftLatitude(point.lat)
+      setMapDraftLongitude(point.lng)
+
+      setPesan(
+        error.message ||
+          'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.'
+      )
+
+      setShowPickupMap(true)
+    }
   }
 
   // =====================================================
@@ -363,9 +342,12 @@ function FormBookingContent() {
         if (cancelled || !mapContainerRef.current) return
 
         const locationIcon = L.icon({
-          iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
-          iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
-          shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+          iconUrl:
+            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+          iconRetinaUrl:
+            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+          shadowUrl:
+            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
           iconSize: [25, 41],
           iconAnchor: [12, 41],
           popupAnchor: [1, -34],
@@ -376,6 +358,8 @@ function FormBookingContent() {
           mapDraftLatitude !== null &&
           mapDraftLongitude !== null
 
+        // Jika GPS tersedia, peta langsung menuju lokasi GPS.
+        // Jika tidak, gunakan koordinat sebelumnya atau Indonesia.
         const initialCenter: [number, number] = hasSelectedPoint
           ? [mapDraftLatitude!, mapDraftLongitude!]
           : [-2.5, 118]
@@ -389,10 +373,13 @@ function FormBookingContent() {
 
         leafletMapRef.current = map
 
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          attribution: '&copy; OpenStreetMap contributors',
-          maxZoom: 19
-        }).addTo(map)
+        L.tileLayer(
+          'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          {
+            attribution: '&copy; OpenStreetMap contributors',
+            maxZoom: 19
+          }
+        ).addTo(map)
 
         const markerLabel =
           mapType === 'pickup'
@@ -426,10 +413,12 @@ function FormBookingContent() {
           }
         }
 
+        // Pasang pin awal pada GPS atau koordinat yang tersedia.
         if (hasSelectedPoint) {
           updateMarker(mapDraftLatitude!, mapDraftLongitude!)
         }
 
+        // Customer tetap dapat mengetuk peta untuk memilih titik manual.
         map.on('click', (event: any) => {
           updateMarker(
             event.latlng.lat,
@@ -448,7 +437,9 @@ function FormBookingContent() {
       } catch (error) {
         console.error('Gagal memuat peta:', error)
         setMapLoading(false)
-        setPesan('Peta gagal dimuat. Periksa koneksi internet dan coba kembali.')
+        setPesan(
+          'Peta gagal dimuat. Periksa koneksi internet dan coba kembali.'
+        )
       }
     }
 
@@ -475,7 +466,21 @@ function FormBookingContent() {
       mapDraftLatitude === null ||
       mapDraftLongitude === null
     ) {
-      alert('Silakan ketuk peta terlebih dahulu untuk menentukan titik lokasi.')
+      alert(
+        'Silakan ketuk peta terlebih dahulu untuk menentukan titik lokasi.'
+      )
+      return
+    }
+
+    if (
+      !Number.isFinite(mapDraftLatitude) ||
+      !Number.isFinite(mapDraftLongitude) ||
+      mapDraftLatitude < -90 ||
+      mapDraftLatitude > 90 ||
+      mapDraftLongitude < -180 ||
+      mapDraftLongitude > 180
+    ) {
+      alert('Koordinat lokasi tidak valid.')
       return
     }
 
@@ -807,7 +812,20 @@ function FormBookingContent() {
       pickupLatitude === null ||
       pickupLongitude === null
     ) {
-      return alert('Tentukan titik lokasi penjemputan melalui peta terlebih dahulu.')
+      return alert(
+        'Tentukan titik lokasi penjemputan melalui peta terlebih dahulu.'
+      )
+    }
+
+    if (
+      !Number.isFinite(pickupLatitude) ||
+      !Number.isFinite(pickupLongitude) ||
+      pickupLatitude < -90 ||
+      pickupLatitude > 90 ||
+      pickupLongitude < -180 ||
+      pickupLongitude > 180
+    ) {
+      return alert('Koordinat penjemputan tidak valid.')
     }
 
     if (!tujuan.trim()) {
@@ -843,7 +861,9 @@ function FormBookingContent() {
     }
 
     if (!tanggalMulai || !jamJemput || !tanggalSelesai || !jamSelesai) {
-      return alert('Lengkapi tanggal dan jam penjemputan terlebih dahulu.')
+      return alert(
+        'Lengkapi tanggal dan jam penjemputan terlebih dahulu.'
+      )
     }
 
     setSaving(true)
@@ -868,6 +888,7 @@ function FormBookingContent() {
           : parseInt(paketDurasi)
 
       // Simpan semua tujuan sesuai urutan.
+      // Koordinat ini merupakan hasil pilihan manual Customer.
       const tujuanCoords = destinationPoints.map((point, index) => ({
         urutan: index + 1,
         lat: Number(point.lat),
@@ -1027,52 +1048,6 @@ function FormBookingContent() {
             </div>
           </div>
 
-          {/* TAMBAHAN: DETEKSI PULAU CUSTOMER */}
-          <div className="border border-indigo-200 bg-indigo-50 p-4 rounded-xl">
-            <label className="block text-sm font-bold text-indigo-900 mb-2">
-              Wilayah Customer
-            </label>
-
-            <p className="text-xs text-indigo-800 mb-3">
-              Deteksi pulau berdasarkan lokasi GPS perangkat Customer.
-              Fitur ini hanya mengambil nama pulau dan tidak mengubah lokasi penjemputan.
-            </p>
-
-            <button
-              type="button"
-              onClick={detectCustomerIsland}
-              disabled={islandLoading || saving}
-              className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 disabled:bg-gray-400"
-            >
-              {islandLoading
-                ? 'Sedang mendeteksi lokasi...'
-                : '📍 Deteksi Pulau Saya'}
-            </button>
-
-            {detectedIsland && (
-              <div className="mt-3 bg-white border border-green-200 rounded-lg p-3">
-                <p className="text-xs text-gray-500">
-                  Pulau terdeteksi:
-                </p>
-                <p className="text-lg font-bold text-green-700">
-                  ✓ {detectedIsland}
-                </p>
-              </div>
-            )}
-
-            {islandError && (
-              <p className="mt-3 text-xs text-red-600 bg-white border border-red-200 p-3 rounded-lg">
-                {islandError}
-              </p>
-            )}
-
-            <p className="text-[11px] text-gray-500 mt-3">
-              Catatan privasi: koordinat GPS digunakan sementara untuk pencarian
-              nama pulau melalui OpenStreetMap Nominatim. Koordinat deteksi pulau
-              tidak disimpan ke database booking.
-            </p>
-          </div>
-
           {/* PILIH MOBIL */}
           <div>
             <label className="block text-sm font-bold mb-2">
@@ -1206,7 +1181,7 @@ function FormBookingContent() {
               disabled={saving}
               className="w-full mt-3 bg-blue-600 text-white py-3 rounded-xl font-bold hover:bg-blue-700 disabled:bg-gray-400"
             >
-              🗺️ Pilih Titik Jemput di Peta
+              📍 Pilih Titik Jemput di Peta (GPS Otomatis)
             </button>
 
             {pickupLatitude !== null &&
@@ -1235,7 +1210,7 @@ function FormBookingContent() {
 
             {pickupLatitude === null && pickupLongitude === null && (
               <p className="text-xs text-orange-600 mt-2">
-                ⚠️ Titik jemput belum dipilih. Silakan tentukan lokasi melalui peta.
+                ⚠️ Titik jemput belum dipilih. Peta akan diarahkan ke GPS Customer, lalu pilih titik jemput secara manual.
               </p>
             )}
           </div>
@@ -1299,7 +1274,7 @@ function FormBookingContent() {
                     <button
                       type="button"
                       onClick={() => removeDestinationPoint(index)}
-                      disabled={saving}
+                      disabled={saving || destinationPoints.length === 1}
                       className="text-xs font-bold text-red-600 border border-red-200 bg-white px-3 py-2 rounded-lg hover:bg-red-50 disabled:opacity-50"
                     >
                       Hapus
@@ -1327,9 +1302,9 @@ function FormBookingContent() {
                     disabled={saving}
                     className="w-full mt-3 bg-green-600 text-white py-3 rounded-xl font-bold hover:bg-green-700 disabled:bg-gray-400"
                   >
-                    🗺️ {point.lat !== null && point.lng !== null
-                      ? `Ubah Titik Tujuan ${index + 1} di Peta`
-                      : `Pilih Titik Tujuan ${index + 1} di Peta`}
+                    📍 {point.lat !== null && point.lng !== null
+                      ? `Ubah Titik Tujuan ${index + 1} di Peta (GPS)`
+                      : `Pilih Titik Tujuan ${index + 1} di Peta (GPS)`}
                   </button>
 
                   {point.lat !== null && point.lng !== null ? (
@@ -1346,7 +1321,7 @@ function FormBookingContent() {
                     </div>
                   ) : (
                     <p className="text-xs text-orange-600 mt-2">
-                      ⚠️ Titik tujuan ini belum dipilih melalui peta.
+                      ⚠️ Titik tujuan ini belum dipilih. Peta akan diarahkan ke GPS Customer, lalu pilih titik tujuan secara manual.
                     </p>
                   )}
                 </div>
@@ -1378,7 +1353,7 @@ function FormBookingContent() {
                     </h2>
 
                     <p className="text-xs text-gray-500 mt-1">
-                      Ketuk peta atau geser pin ke lokasi yang diinginkan.
+                      Peta diarahkan otomatis ke lokasi GPS Customer. Ketuk peta atau geser pin untuk memilih titik yang tepat.
                     </p>
                   </div>
 
@@ -1396,7 +1371,7 @@ function FormBookingContent() {
                     📍 {mapType === 'pickup'
                       ? 'Pilih lokasi rumah, hotel, bandara, terminal, atau titik penjemputan.'
                       : `Pilih lokasi untuk titik tujuan nomor ${mapTargetIndex + 1}.`}
-                    {' '}Peta tidak menggunakan GPS Customer.
+                    {' '}GPS hanya digunakan untuk mengarahkan peta ke lokasi Customer. Titik yang disimpan adalah lokasi yang dipilih secara manual.
                   </div>
 
                   <div
@@ -1427,13 +1402,17 @@ function FormBookingContent() {
                           <br />
                           Longitude: {mapDraftLongitude.toFixed(8)}
                         </div>
+
+                        <p className="text-gray-500 mt-2">
+                          Geser pin atau ketuk lokasi lain jika posisi belum tepat.
+                        </p>
                       </div>
                     )}
 
                   {mapDraftLatitude === null &&
                     mapDraftLongitude === null && (
                       <p className="text-xs text-orange-600 mt-3">
-                        Belum ada titik dipilih. Ketuk lokasi pada peta untuk memasang pin.
+                        GPS belum tersedia dan belum ada titik dipilih. Ketuk lokasi pada peta untuk memasang pin secara manual.
                       </p>
                     )}
 
