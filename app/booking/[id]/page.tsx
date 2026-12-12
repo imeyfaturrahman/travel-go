@@ -459,6 +459,7 @@ function FormBookingContent() {
 
   // =====================================================
   // KONFIRMASI TITIK PETA
+  // KOORDINAT PENJEMPUTAN LANGSUNG DISIMPAN KE STATE
   // =====================================================
 
   const confirmMapLocation = () => {
@@ -485,10 +486,19 @@ function FormBookingContent() {
     }
 
     if (mapType === 'pickup') {
+      // Simpan koordinat penjemputan langsung.
       setPickupLatitude(mapDraftLatitude)
       setPickupLongitude(mapDraftLongitude)
 
-      setPesan('Titik penjemputan berhasil dipilih dari peta.')
+      // Jika alamat belum diketik, isi otomatis dengan koordinat.
+      // Jika sudah ada alamat, jangan menimpanya.
+      setLokasiTeks((previous) => {
+        if (previous.trim()) return previous
+
+        return `Titik jemput dari peta (${mapDraftLatitude.toFixed(8)}, ${mapDraftLongitude.toFixed(8)})`
+      })
+
+      setPesan('Titik penjemputan berhasil dipilih dan disimpan.')
 
       console.log('Koordinat penjemputan:', {
         lat: mapDraftLatitude,
@@ -523,16 +533,14 @@ function FormBookingContent() {
 
   // =====================================================
   // JIKA ALAMAT PENJEMPUTAN DIUBAH
+  // KOORDINAT TIDAK DIHAPUS
   // =====================================================
 
   const handleLokasiChange = (value: string) => {
     setLokasiTeks(value)
 
-    setPickupLatitude(null)
-    setPickupLongitude(null)
-
-    setMapDraftLatitude(null)
-    setMapDraftLongitude(null)
+    // Koordinat yang sudah dipilih di peta tetap dipertahankan.
+    // Mengedit teks alamat tidak menghapus titik jemput.
 
     setPesan('')
   }
@@ -804,9 +812,8 @@ function FormBookingContent() {
       return alert('Pilih mobil terlebih dahulu.')
     }
 
-    if (!lokasiTeks.trim()) {
-      return alert('Isi alamat lokasi penjemputan terlebih dahulu.')
-    }
+    // Alamat teks tidak wajib.
+    // Titik koordinat penjemputan tetap wajib dipilih.
 
     if (
       pickupLatitude === null ||
@@ -896,6 +903,12 @@ function FormBookingContent() {
         nama: point.nama.trim() || `Tujuan ${index + 1}`
       }))
 
+      // Jika Customer belum mengetik alamat,
+      // simpan keterangan otomatis berdasarkan koordinat.
+      const lokasiJemputFinal =
+        lokasiTeks.trim() ||
+        `Titik jemput dari peta (${pickupLatitude}, ${pickupLongitude})`
+
       const { data, error } = await supabase
         .from('bookings')
         .insert({
@@ -911,7 +924,7 @@ function FormBookingContent() {
           tujuan: tujuan,
           tujuan_coords: tujuanCoords,
 
-          lokasi_jemput: lokasiTeks,
+          lokasi_jemput: lokasiJemputFinal,
 
           lokasi_jemput_lat: pickupLatitude,
           lokasi_jemput_lng: pickupLongitude,
@@ -1166,13 +1179,12 @@ function FormBookingContent() {
             <textarea
               value={lokasiTeks}
               onChange={(e) => handleLokasiChange(e.target.value)}
-              placeholder="Contoh: Jl. Sudirman No. 123, Jakarta Pusat"
-              required
+              placeholder="Opsional: ketik alamat atau keterangan tambahan lokasi penjemputan"
               className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none h-20"
             />
 
             <p className="text-xs text-gray-500 mt-1">
-              Masukkan alamat atau keterangan lokasi penjemputan Customer.
+              Alamat teks bersifat opsional. Anda cukup memilih titik penjemputan melalui peta. Anda juga dapat menambahkan alamat atau keterangan agar Driver lebih mudah menemukan lokasi.
             </p>
 
             <button
@@ -1188,7 +1200,7 @@ function FormBookingContent() {
               pickupLongitude !== null && (
                 <div className="mt-3 bg-green-50 border border-green-200 rounded-xl p-3">
                   <p className="text-sm font-bold text-green-700">
-                    ✓ Titik penjemputan berhasil dipilih
+                    ✓ Titik penjemputan berhasil dipilih dan tersimpan
                   </p>
 
                   <div className="text-xs text-gray-700 mt-2">
