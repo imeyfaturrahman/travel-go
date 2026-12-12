@@ -31,6 +31,11 @@ interface DriverLocationPayload {
   updated_at?: string
 }
 
+type RoutePoint = {
+  lat: number
+  lng: number
+}
+
 // Mengamankan URL sebelum dimasukkan ke HTML marker Leaflet
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => {
@@ -46,7 +51,10 @@ function escapeHtml(value: string) {
   })
 }
 
-// Marker Driver dengan foto profil
+// =====================================================
+// MARKER DRIVER DENGAN FOTO PROFIL
+// =====================================================
+
 function DriverPhotoMarker({
   position,
   avatarUrl
@@ -129,57 +137,139 @@ function DriverPhotoMarker({
   )
 }
 
-// Membuat rute perjalanan
+// =====================================================
+// KOMPONEN RUTE
+// =====================================================
+
 function RoutingMachine({
-  start,
-  destinations
+  points,
+  color,
+  live = false
 }: {
-  start: any
-  destinations: any[]
+  points: RoutePoint[]
+  color: string
+  live?: boolean
 }) {
   const map = useMap()
+
   const routingControlRef = useRef<any>(null)
+  const lastRouteRef = useRef<{
+    lat: number
+    lng: number
+    time: number
+  } | null>(null)
+
+  // Membuat identitas koordinat untuk mendeteksi perubahan rute
+  const pointsKey = points
+    .map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`)
+    .join('|')
 
   useEffect(() => {
-    if (!map || !start || !destinations?.length) return
+    if (!map || points.length < 2) return
 
     const L = (window as any).L
-    if (!L?.Routing) return
 
-    if (routingControlRef.current) {
-      map.removeControl(routingControlRef.current)
-      routingControlRef.current = null
+    if (!L?.Routing) {
+      console.warn('Leaflet Routing Machine belum siap.')
+      return
     }
 
-    const waypoints = [
-      L.latLng(start.lat, start.lng),
-      ...destinations.map((d: any) =>
-        L.latLng(Number(d.lat), Number(d.lng))
+    const waypoints = points.map((p) =>
+      L.latLng(p.lat, p.lng)
+    )
+
+    // Rute Driver tidak perlu dihitung ulang
+    // jika pergerakan masih sangat dekat.
+    if (live && lastRouteRef.current) {
+      const previous = lastRouteRef.current
+
+      const firstPoint = points[0]
+
+      const R = 6371000
+      const toRad = (value: number) => value * Math.PI / 180
+
+      const dLat = toRad(firstPoint.lat - previous.lat)
+      const dLng = toRad(firstPoint.lng - previous.lng)
+
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(previous.lat)) *
+          Math.cos(toRad(firstPoint.lat)) *
+          Math.sin(dLng / 2) ** 2
+
+      const distance = R * 2 * Math.atan2(
+        Math.sqrt(a),
+        Math.sqrt(1 - a)
       )
-    ]
 
-    routingControlRef.current = L.Routing.control({
-      waypoints,
-      routeWhileDragging: false,
-      addWaypoints: false,
-      createMarker: () => false,
-      lineOptions: {
-        styles: [{ color: '#3b82f6', weight: 5 }]
+      const elapsed = Date.now() - previous.time
+
+      if (distance < 100 && elapsed < 20000) {
+        return
       }
-    }).addTo(map)
+    }
 
+    if (!routingControlRef.current) {
+      routingControlRef.current = L.Routing.control({
+        waypoints,
+        routeWhileDragging: false,
+        addWaypoints: false,
+        draggableWaypoints: false,
+        fitSelectedRoutes: false,
+        show: false,
+        createMarker: () => false,
+        lineOptions: {
+          styles: [
+            {
+              color,
+              weight: 6,
+              opacity: 0.85
+            }
+          ]
+        }
+      }).addTo(map)
+
+      routingControlRef.current.on('routingerror', (error: any) => {
+        console.error('Gagal menghitung rute:', error)
+      })
+
+    } else {
+      // Perbarui rute tanpa membuat kontrol baru
+      routingControlRef.current.setWaypoints(waypoints)
+    }
+
+    if (live) {
+      lastRouteRef.current = {
+        lat: points[0].lat,
+        lng: points[0].lng,
+        time: Date.now()
+      }
+    }
+
+  }, [map, pointsKey, color, live])
+
+  // Hapus kontrol ketika komponen dilepas
+  useEffect(() => {
     return () => {
       if (routingControlRef.current) {
-        map.removeControl(routingControlRef.current)
+        try {
+          map.removeControl(routingControlRef.current)
+        } catch (error) {
+          console.warn('Kontrol rute sudah dilepas.')
+        }
+
         routingControlRef.current = null
       }
     }
-  }, [map, start, destinations])
+  }, [map])
 
   return null
 }
 
-// Mengikuti posisi Driver
+// =====================================================
+// MENGIKUTI POSISI DRIVER
+// =====================================================
+
 function FollowDriver({ driverLoc }: { driverLoc: any }) {
   const map = useMap()
 
@@ -195,6 +285,10 @@ function FollowDriver({ driverLoc }: { driverLoc: any }) {
   return null
 }
 
+// =====================================================
+// KOMPONEN UTAMA
+// =====================================================
+
 function LacakPesananContent() {
   const params = useParams()
   const bookingId = params?.id as string
@@ -205,6 +299,7 @@ function LacakPesananContent() {
   const [driverPhoto, setDriverPhoto] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [isClient, setIsClient] = useState(false)
+  const [routingReady, setRoutingReady] = useState(false)
 
   const [locationMessage, setLocationMessage] = useState(
     'Menunggu lokasi Driver...'
@@ -215,6 +310,35 @@ function LacakPesananContent() {
   useEffect(() => {
     setIsClient(true)
   }, [])
+
+  // =====================================================
+  // MEMUAT LEAFLET ROUTING MACHINE
+  // =====================================================
+
+  useEffect(() => {
+    if (!isClient || typeof window === 'undefined') return
+
+    try {
+      const L = require('leaflet')
+
+      ;(window as any).L = L
+
+      require('leaflet-routing-machine')
+
+      if (L.Routing) {
+        setRoutingReady(true)
+        console.log('Leaflet Routing Machine berhasil dimuat.')
+      }
+
+    } catch (error) {
+      console.error('Gagal memuat Routing Machine:', error)
+      setRoutingReady(false)
+    }
+  }, [isClient])
+
+  // =====================================================
+  // AMBIL DATA BOOKING DAN LOKASI DRIVER
+  // =====================================================
 
   useEffect(() => {
     if (!bookingId) {
@@ -255,7 +379,7 @@ function LacakPesananContent() {
         return
       }
 
-      // 2. Ambil foto profil Driver dari driver_profiles.avatar_url
+      // 2. Ambil foto profil Driver
       const { data: profileData, error: profileError } =
         await supabase
           .from('driver_profiles')
@@ -272,7 +396,7 @@ function LacakPesananContent() {
         setDriverPhoto(profileData?.avatar_url || null)
       }
 
-      // 3. Fungsi validasi dan pemasangan koordinat GPS
+      // 3. Validasi koordinat Driver
       const applyLocation = (loc: DriverLocationPayload) => {
         if (String(loc.driver_id) !== driverId) return
 
@@ -291,6 +415,7 @@ function LacakPesananContent() {
         }
 
         setDriverLoc({ lat, lng })
+
         setLocationMessage('Lokasi Driver berhasil diperbarui.')
 
         const updated =
@@ -321,7 +446,7 @@ function LacakPesananContent() {
         )
       }
 
-      // 5. Aktifkan listener GPS Realtime
+      // 5. Listener GPS Realtime
       channel = supabase
         .channel(`lacak-${bookingId}-${driverId}`)
         .on(
@@ -360,14 +485,105 @@ function LacakPesananContent() {
     }
   }, [bookingId])
 
-  // Muat Leaflet Routing Machine
-  useEffect(() => {
-    if (!isClient || typeof window === 'undefined') return
+  // =====================================================
+  // VALIDASI KOORDINAT PENJEMPUTAN
+  // =====================================================
 
-    const L = require('leaflet')
-    ;(window as any).L = L
-    require('leaflet-routing-machine')
-  }, [isClient])
+  const pickup = useMemo(() => {
+    if (!booking) return null
+
+    const lat = Number(booking.lokasi_jemput_lat)
+    const lng = Number(booking.lokasi_jemput_lng)
+
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      booking.lokasi_jemput_lat === null ||
+      booking.lokasi_jemput_lng === null ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180
+    ) {
+      return null
+    }
+
+    return { lat, lng }
+  }, [booking])
+
+  // =====================================================
+  // VALIDASI KOORDINAT TUJUAN
+  // =====================================================
+
+  const destinations = useMemo(() => {
+    if (!booking || !Array.isArray(booking.tujuan_coords)) {
+      return []
+    }
+
+    return booking.tujuan_coords
+      .map((d: any) => ({
+        lat: Number(d.lat),
+        lng: Number(d.lng)
+      }))
+      .filter(
+        (d: RoutePoint) =>
+          Number.isFinite(d.lat) &&
+          Number.isFinite(d.lng) &&
+          d.lat >= -90 &&
+          d.lat <= 90 &&
+          d.lng >= -180 &&
+          d.lng <= 180
+      )
+  }, [booking])
+
+  // =====================================================
+  // RUTE DRIVER MENUJU LOKASI JEMPUT
+  // =====================================================
+
+  const driverToPickupRoute = useMemo(() => {
+    if (!driverLoc || !pickup) return []
+
+    return [
+      {
+        lat: driverLoc.lat,
+        lng: driverLoc.lng
+      },
+      {
+        lat: pickup.lat,
+        lng: pickup.lng
+      }
+    ]
+  }, [driverLoc, pickup])
+
+  // =====================================================
+  // RUTE LOKASI JEMPUT MENUJU TUJUAN
+  // =====================================================
+
+  const pickupToDestinationRoute = useMemo(() => {
+    if (!pickup || destinations.length === 0) return []
+
+    return [
+      {
+        lat: pickup.lat,
+        lng: pickup.lng
+      },
+      ...destinations
+    ]
+  }, [pickup, destinations])
+
+  // =====================================================
+  // PUSAT AWAL PETA
+  // =====================================================
+
+  const mapCenter: [number, number] = pickup
+    ? [pickup.lat, pickup.lng]
+    : driverLoc
+      ? [driverLoc.lat, driverLoc.lng]
+      : [-2.5, 118]
+
+  // =====================================================
+  // TAMPILAN LOADING
+  // =====================================================
 
   if (loading) {
     return (
@@ -385,28 +601,14 @@ function LacakPesananContent() {
     )
   }
 
-  const start = {
-    lat: Number(booking.lokasi_jemput_lat) || -6.2,
-    lng: Number(booking.lokasi_jemput_lng) || 106.816666
-  }
-
-  const destinations = Array.isArray(booking.tujuan_coords)
-    ? booking.tujuan_coords
-        .map((d: any) => ({
-          lat: Number(d.lat),
-          lng: Number(d.lng)
-        }))
-        .filter(
-          (d: any) =>
-            Number.isFinite(d.lat) &&
-            Number.isFinite(d.lng)
-        )
-    : []
+  // =====================================================
+  // TAMPILAN UTAMA
+  // =====================================================
 
   return (
     <div className="h-screen w-full relative">
 
-      {/* Tombol kembali */}
+      {/* TOMBOL KEMBALI */}
       <button
         onClick={() => router.back()}
         className="absolute top-4 left-4 z-[1000] bg-white px-4 py-2 rounded-lg shadow-md font-bold"
@@ -414,7 +616,7 @@ function LacakPesananContent() {
         ← Kembali
       </button>
 
-      {/* STATUS LOKASI */}
+      {/* PANEL STATUS DAN FOTO DRIVER */}
       <div className="absolute top-16 left-4 right-4 z-[1000] bg-white p-3 rounded-lg shadow-md max-w-sm">
 
         <div className="flex items-center gap-3">
@@ -440,12 +642,15 @@ function LacakPesananContent() {
             </p>
 
             <p className="text-xs text-gray-600">
-              {driverPhoto ? 'Foto profil Driver' : 'Foto Driver belum tersedia'}
+              {driverPhoto
+                ? 'Foto profil Driver'
+                : 'Foto Driver belum tersedia'}
             </p>
           </div>
         </div>
 
         <div className="border-t mt-3 pt-2">
+
           <p className="text-xs text-gray-700">
             {locationMessage}
           </p>
@@ -464,13 +669,46 @@ function LacakPesananContent() {
               {new Date(lastUpdated).toLocaleTimeString('id-ID')}
             </p>
           )}
+
+          {!pickup && (
+            <p className="text-xs text-red-600 mt-2">
+              Koordinat penjemputan belum tersedia.
+            </p>
+          )}
+
+          {pickup && destinations.length === 0 && (
+            <p className="text-xs text-orange-600 mt-2">
+              Koordinat tujuan belum tersedia. Rute menuju tujuan belum dapat ditampilkan.
+            </p>
+          )}
         </div>
+
+        {/* LEGENDA RUTE */}
+        <div className="border-t mt-3 pt-2 space-y-2">
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-7 h-1.5 rounded bg-blue-500"></span>
+            <span className="text-gray-700">
+              Rute Driver → Lokasi Jemput
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="w-7 h-1.5 rounded bg-green-600"></span>
+            <span className="text-gray-700">
+              Rute Lokasi Jemput → Tujuan
+            </span>
+          </div>
+
+        </div>
+
       </div>
 
       {/* PETA */}
       {isClient && (
         <MapContainer
-          center={start}
+          key={bookingId}
+          center={mapCenter}
           zoom={13}
           style={{
             height: '100%',
@@ -480,26 +718,45 @@ function LacakPesananContent() {
         >
           <TileLayer
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution="&copy; OpenStreetMap contributors"
           />
 
-          {/* Rute perjalanan */}
-          <RoutingMachine
-            start={start}
-            destinations={destinations}
-          />
+          {/* RUTE BIRU: DRIVER MENUJU CUSTOMER */}
+          {routingReady &&
+            driverToPickupRoute.length === 2 && (
+              <RoutingMachine
+                points={driverToPickupRoute}
+                color="#3b82f6"
+                live={true}
+              />
+            )}
 
-          {/* Lokasi jemput */}
-          <Marker position={start} />
+          {/* RUTE HIJAU: CUSTOMER MENUJU TUJUAN */}
+          {routingReady &&
+            pickupToDestinationRoute.length >= 2 && (
+              <RoutingMachine
+                points={pickupToDestinationRoute}
+                color="#16a34a"
+                live={false}
+              />
+            )}
 
-          {/* Lokasi tujuan */}
-          {destinations.map((d: any, i: number) => (
+          {/* MARKER LOKASI JEMPUT */}
+          {pickup && (
+            <Marker
+              position={[pickup.lat, pickup.lng]}
+            />
+          )}
+
+          {/* MARKER TUJUAN */}
+          {destinations.map((d: RoutePoint, i: number) => (
             <Marker
               key={i}
               position={[d.lat, d.lng]}
             />
           ))}
 
-          {/* Posisi Driver dengan foto profil */}
+          {/* MARKER DRIVER DENGAN FOTO */}
           {driverLoc && (
             <>
               <DriverPhotoMarker
@@ -510,11 +767,23 @@ function LacakPesananContent() {
               <FollowDriver driverLoc={driverLoc} />
             </>
           )}
+
         </MapContainer>
       )}
+
+      {!routingReady && isClient && (
+        <div className="absolute bottom-4 left-4 right-4 z-[1000] bg-orange-50 border border-orange-200 rounded-lg p-3 text-xs text-orange-800">
+          Peta tersedia, tetapi plugin penghitungan rute belum berhasil dimuat. Periksa koneksi internet atau muat ulang halaman.
+        </div>
+      )}
+
     </div>
   )
 }
+
+// =====================================================
+// EXPORT
+// =====================================================
 
 export default function LacakPesanan() {
   return (
