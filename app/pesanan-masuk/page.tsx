@@ -1,4 +1,3 @@
-
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
@@ -9,10 +8,6 @@ import { useMap } from 'react-leaflet'
 
 import 'leaflet/dist/leaflet.css'
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css'
-
-// ======================================================
-// KOMPONEN PETA LEAFLET
-// ======================================================
 
 const MapContainer = dynamic(
   () => import('react-leaflet').then((mod) => mod.MapContainer),
@@ -34,24 +29,25 @@ const Marker = dynamic(
 // ======================================================
 
 type DestinationPoint = {
+  urutan: number
   lat: number
   lng: number
+  nama?: string
 }
 
 // ======================================================
-// MEMBACA KOORDINAT TUJUAN DARI DATABASE
+// MEMBACA DAN MENGURUTKAN KOORDINAT TUJUAN
+// Mendukung format lama dan format multi-tujuan baru
 // ======================================================
 
 function parseDestinationCoords(value: any): DestinationPoint[] {
   try {
     let coords = value
 
-    // Antisipasi jika data tersimpan sebagai string JSON
     if (typeof coords === 'string') {
       coords = JSON.parse(coords)
     }
 
-    // Format utama: [{ lat: ..., lng: ... }]
     if (!Array.isArray(coords)) {
       if (coords && typeof coords === 'object') {
         coords = [coords]
@@ -61,12 +57,22 @@ function parseDestinationCoords(value: any): DestinationPoint[] {
     }
 
     return coords
-      .map((item: any) => ({
+      .map((item: any, index: number) => ({
+        urutan:
+          Number.isFinite(Number(item?.urutan)) &&
+          Number(item?.urutan) > 0
+            ? Number(item.urutan)
+            : index + 1,
         lat: Number(item?.lat ?? item?.latitude),
-        lng: Number(item?.lng ?? item?.longitude)
+        lng: Number(item?.lng ?? item?.longitude),
+        nama:
+          typeof item?.nama === 'string' && item.nama.trim()
+            ? item.nama.trim()
+            : undefined,
+        originalIndex: index
       }))
       .filter(
-        (point: DestinationPoint) =>
+        (point: any) =>
           Number.isFinite(point.lat) &&
           Number.isFinite(point.lng) &&
           point.lat >= -90 &&
@@ -74,6 +80,12 @@ function parseDestinationCoords(value: any): DestinationPoint[] {
           point.lng >= -180 &&
           point.lng <= 180
       )
+      .sort(
+        (a: any, b: any) =>
+          a.urutan - b.urutan ||
+          a.originalIndex - b.originalIndex
+      )
+      .map(({ originalIndex, ...point }: any) => point)
   } catch (error) {
     console.error('Gagal membaca koordinat tujuan:', error)
     return []
@@ -81,7 +93,7 @@ function parseDestinationCoords(value: any): DestinationPoint[] {
 }
 
 // ======================================================
-// HITUNG JARAK ANTAR KOORDINAT (METER)
+// HITUNG JARAK ANTAR KOORDINAT
 // ======================================================
 
 function calculateDistance(
@@ -122,7 +134,6 @@ function DriverRouting({
   pickupLng: number
 }) {
   const map = useMap()
-
   const routingRef = useRef<any>(null)
 
   const lastRoutePointRef = useRef<{
@@ -132,7 +143,6 @@ function DriverRouting({
 
   const lastRouteUpdateRef = useRef(0)
 
-  // Buat rute awal Driver menuju Customer
   useEffect(() => {
     const L = (window as any).L
 
@@ -190,7 +200,6 @@ function DriverRouting({
     }
   }, [map, pickupLat, pickupLng])
 
-  // Perbarui rute jika Driver berpindah cukup jauh
   useEffect(() => {
     if (!routingRef.current || !lastRoutePointRef.current) {
       return
@@ -205,7 +214,6 @@ function DriverRouting({
 
     const elapsed = Date.now() - lastRouteUpdateRef.current
 
-    // Minimal berpindah 100 meter dan jeda 20 detik
     if (distance >= 100 && elapsed >= 20000) {
       try {
         const L = (window as any).L
@@ -231,8 +239,8 @@ function DriverRouting({
 }
 
 // ======================================================
-// RUTE CUSTOMER DARI PENJEMPUTAN MENUJU TUJUAN
-// GARIS HIJAU
+// RUTE CUSTOMER DARI PENJEMPUTAN KE SEMUA TUJUAN
+// GARIS HIJAU PUTUS-PUTUS
 // ======================================================
 
 function CustomerTripRouting({
@@ -247,10 +255,11 @@ function CustomerTripRouting({
   const map = useMap()
   const routingRef = useRef<any>(null)
 
-  // String stabil agar effect tidak membuat ulang rute
-  // pada setiap render.
   const destinationKey = destinations
-    .map((point) => `${point.lat},${point.lng}`)
+    .map(
+      (point) =>
+        `${point.urutan}:${point.lat},${point.lng}`
+    )
     .join(';')
 
   useEffect(() => {
@@ -261,9 +270,13 @@ function CustomerTripRouting({
     }
 
     try {
+      const orderedDestinations = [...destinations].sort(
+        (a, b) => a.urutan - b.urutan
+      )
+
       const waypoints = [
         L.latLng(pickupLat, pickupLng),
-        ...destinations.map((point) =>
+        ...orderedDestinations.map((point) =>
           L.latLng(point.lat, point.lng)
         )
       ]
@@ -291,7 +304,10 @@ function CustomerTripRouting({
 
       routingRef.current = control
     } catch (error) {
-      console.error('Gagal membuat rute perjalanan Customer:', error)
+      console.error(
+        'Gagal membuat rute perjalanan Customer:',
+        error
+      )
     }
 
     return () => {
@@ -299,7 +315,10 @@ function CustomerTripRouting({
         try {
           map.removeControl(routingRef.current)
         } catch (error) {
-          console.warn('Gagal menghapus rute Customer:', error)
+          console.warn(
+            'Gagal menghapus rute Customer:',
+            error
+          )
         }
 
         routingRef.current = null
@@ -343,11 +362,7 @@ export default function PesananMasuk() {
   const [loading, setLoading] = useState(true)
   const [tracking, setTracking] = useState<string | null>(null)
   const [user, setUser] = useState<any>(null)
-
-  // Perjalanan aktif
   const [activeTrip, setActiveTrip] = useState<any>(null)
-
-  // Status GPS
   const [locationMessage, setLocationMessage] = useState('')
 
   const [lastLocation, setLastLocation] = useState<{
@@ -355,16 +370,12 @@ export default function PesananMasuk() {
     longitude: number
   } | null>(null)
 
-  // Status Leaflet
   const [isClient, setIsClient] = useState(false)
   const [leafletReady, setLeafletReady] = useState(false)
   const [routingReady, setRoutingReady] = useState(false)
-
-  // Icon marker khusus
   const [markerIcons, setMarkerIcons] = useState<any>(null)
 
   const watchRef = useRef<number | null>(null)
-
   const router = useRouter()
 
   // ======================================================
@@ -383,7 +394,6 @@ export default function PesananMasuk() {
 
       ;(window as any).L = L
 
-      // Icon Driver
       const driverIcon = L.divIcon({
         className: '',
         html: `
@@ -404,7 +414,6 @@ export default function PesananMasuk() {
         iconAnchor: [21, 21]
       })
 
-      // Icon lokasi Customer
       const pickupIcon = L.divIcon({
         className: '',
         html: `
@@ -425,48 +434,47 @@ export default function PesananMasuk() {
         iconAnchor: [21, 21]
       })
 
-      // Icon titik tujuan Customer
-      const destinationIcon = L.divIcon({
-        className: '',
-        html: `
-          <div style="
-            width:42px;
-            height:42px;
-            background:#16a34a;
-            border:3px solid white;
-            border-radius:50%;
-            display:flex;
-            align-items:center;
-            justify-content:center;
-            font-size:22px;
-            box-shadow:0 2px 8px rgba(0,0,0,0.4);
-          ">🏁</div>
-        `,
-        iconSize: [42, 42],
-        iconAnchor: [21, 21]
-      })
+      // MARKER TUJUAN DENGAN NOMOR URUT
+      const destinationNumberIcon = (number: number) =>
+        L.divIcon({
+          className: '',
+          html: `
+            <div style="
+              width:38px;
+              height:38px;
+              background:#16a34a;
+              border:3px solid white;
+              border-radius:50%;
+              display:flex;
+              align-items:center;
+              justify-content:center;
+              color:white;
+              font-size:17px;
+              font-weight:800;
+              box-shadow:0 2px 8px rgba(0,0,0,0.4);
+            ">${number}</div>
+          `,
+          iconSize: [38, 38],
+          iconAnchor: [19, 19]
+        })
 
       setMarkerIcons({
         driver: driverIcon,
         pickup: pickupIcon,
-        destination: destinationIcon
+        destination: destinationNumberIcon
       })
 
       setLeafletReady(true)
 
-      // Muat plugin routing
       try {
         require('leaflet-routing-machine')
-
         setRoutingReady(true)
-
         console.log('Leaflet Routing Machine berhasil dimuat.')
       } catch (error) {
         console.error(
           'Plugin routing gagal dimuat. Peta tetap bisa digunakan:',
           error
         )
-
         setRoutingReady(false)
       }
     } catch (error) {
@@ -569,8 +577,6 @@ export default function PesananMasuk() {
 
       setBookings(updatedBookings)
 
-      // Jika booking yang sedang dilacak diperbarui,
-      // sinkronkan data perjalanan aktif.
       setActiveTrip((current: any) => {
         if (!current) return current
 
@@ -707,7 +713,6 @@ export default function PesananMasuk() {
     setTracking(null)
 
     try {
-      // Validasi koordinat penjemputan Customer
       const pickupLat = Number(booking.lokasi_jemput_lat)
       const pickupLng = Number(booking.lokasi_jemput_lng)
 
@@ -734,7 +739,6 @@ export default function PesananMasuk() {
         return
       }
 
-      // Periksa koordinat tujuan
       const destinations = parseDestinationCoords(
         booking.tujuan_coords
       )
@@ -745,7 +749,6 @@ export default function PesananMasuk() {
         )
       }
 
-      // Ambil posisi pertama Driver
       const position = await new Promise<GeolocationPosition>(
         (resolve, reject) => {
           navigator.geolocation.getCurrentPosition(
@@ -763,20 +766,17 @@ export default function PesananMasuk() {
       const latitude = position.coords.latitude
       const longitude = position.coords.longitude
 
-      // Simpan posisi awal ke Supabase
       await saveDriverLocation(latitude, longitude)
 
-      // Aktifkan peta dan perjalanan
       setActiveTrip(booking)
       setTracking(booking.id)
 
       setLocationMessage(
         destinations.length > 0
-          ? 'GPS aktif. Rute menuju penjemputan dan tujuan Customer ditampilkan.'
+          ? `GPS aktif. ${destinations.length} titik tujuan Customer berhasil dimuat.`
           : 'GPS aktif. Rute menuju penjemputan ditampilkan. Koordinat tujuan belum tersedia.'
       )
 
-      // Mulai pantau posisi Driver secara realtime
       const id = navigator.geolocation.watchPosition(
         async (newPosition) => {
           const newLatitude = newPosition.coords.latitude
@@ -792,10 +792,7 @@ export default function PesananMasuk() {
               'GPS aktif. Posisi Driver berhasil diperbarui.'
             )
           } catch (error: any) {
-            console.error(
-              'Gagal mengirim lokasi:',
-              error
-            )
+            console.error('Gagal mengirim lokasi:', error)
 
             setLocationMessage(
               `GPS terdeteksi, tetapi gagal dikirim: ${error.message}`
@@ -830,10 +827,7 @@ export default function PesananMasuk() {
 
       watchRef.current = id
     } catch (error: any) {
-      console.error(
-        'Gagal memulai pelacakan:',
-        error
-      )
+      console.error('Gagal memulai pelacakan:', error)
 
       const message =
         typeof error?.code === 'number'
@@ -995,10 +989,7 @@ export default function PesananMasuk() {
           </div>
         )}
 
-        {/* ==================================================
-            PETA NAVIGASI DRIVER DAN CUSTOMER
-        ================================================== */}
-
+        {/* PETA NAVIGASI */}
         {activeTrip && (
           <div className="mb-6 bg-white rounded-xl shadow-md overflow-hidden border border-blue-200">
 
@@ -1009,7 +1000,7 @@ export default function PesananMasuk() {
 
               <p className="text-sm text-blue-100 mt-1">
                 Peta menampilkan rute Driver menuju Customer
-                dan rute Customer menuju tujuan.
+                dan rute Customer melalui semua titik tujuan secara berurutan.
               </p>
             </div>
 
@@ -1047,7 +1038,7 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER PENJEMPUTAN CUSTOMER */}
+                      {/* MARKER PENJEMPUTAN */}
                       {markerIcons?.pickup && (
                         <Marker
                           position={[
@@ -1058,21 +1049,23 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER TUJUAN CUSTOMER */}
+                      {/* MARKER TUJUAN BERNOMOR */}
                       {validDestinations &&
                         markerIcons?.destination &&
                         destinationPoints.map((point, index) => (
                           <Marker
-                            key={`destination-${index}`}
+                            key={`destination-${point.urutan}-${index}`}
                             position={[
                               point.lat,
                               point.lng
                             ]}
-                            icon={markerIcons.destination}
+                            icon={markerIcons.destination(
+                              point.urutan
+                            )}
                           />
                         ))}
 
-                      {/* RUTE DRIVER MENUJU CUSTOMER */}
+                      {/* RUTE DRIVER KE PENJEMPUTAN */}
                       {routingReady && (
                         <DriverRouting
                           driverLat={lastLocation.latitude}
@@ -1082,7 +1075,7 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* RUTE CUSTOMER MENUJU TUJUAN */}
+                      {/* RUTE PENJEMPUTAN KE SEMUA TUJUAN */}
                       {routingReady && validDestinations && (
                         <CustomerTripRouting
                           pickupLat={pickupLat}
@@ -1122,7 +1115,10 @@ export default function PesananMasuk() {
                     </span>
 
                     <span className="flex items-center gap-1">
-                      🏁 Tujuan Customer
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-green-600 text-white text-xs font-bold">
+                        1
+                      </span>
+                      Titik tujuan bernomor
                     </span>
                   </div>
 
@@ -1137,28 +1133,46 @@ export default function PesananMasuk() {
                     </p>
 
                     <p className="font-bold text-green-700 mt-3">
-                      Rute 2: Penjemputan menuju tujuan
+                      Rute 2: Penjemputan menuju semua tujuan
                     </p>
 
                     {validDestinations ? (
                       <div className="text-gray-600 mt-1">
-                        <p>
+                        <p className="mb-2">
                           Titik penjemputan:
                           {' '}
                           {pickupLat.toFixed(6)}, {pickupLng.toFixed(6)}
                         </p>
 
-                        {destinationPoints.map((point, index) => (
-                          <p key={index}>
-                            Tujuan {index + 1}:
-                            {' '}
-                            {point.lat.toFixed(6)}, {point.lng.toFixed(6)}
-                          </p>
-                        ))}
+                        <div className="space-y-2">
+                          {destinationPoints.map((point) => (
+                            <div
+                              key={point.urutan}
+                              className="flex items-start gap-2"
+                            >
+                              <span className="inline-flex flex-shrink-0 items-center justify-center w-6 h-6 rounded-full bg-green-600 text-white text-xs font-bold">
+                                {point.urutan}
+                              </span>
 
-                        <p className="mt-1">
+                              <div>
+                                <p className="font-semibold text-gray-800">
+                                  {point.nama ||
+                                    `Tujuan ${point.urutan}`}
+                                </p>
+
+                                <p className="text-xs text-gray-500">
+                                  {point.lat.toFixed(6)},{' '}
+                                  {point.lng.toFixed(6)}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <p className="mt-3">
                           Garis hijau putus-putus menunjukkan
-                          rute dari penjemputan menuju tujuan Customer.
+                          rute dari penjemputan menuju setiap tujuan
+                          sesuai nomor urutnya.
                         </p>
                       </div>
                     ) : (
@@ -1182,7 +1196,6 @@ export default function PesananMasuk() {
                   )}
 
                 </div>
-
               </>
             ) : (
               <div className="p-5 text-sm text-red-600">
@@ -1205,10 +1218,7 @@ export default function PesananMasuk() {
           </div>
         )}
 
-        {/* ==================================================
-            DAFTAR PESANAN
-        ================================================== */}
-
+        {/* DAFTAR PESANAN */}
         {bookings.length === 0 ? (
           <div className="bg-white p-8 rounded-lg shadow text-center text-gray-500">
             Belum ada pesanan masuk.
@@ -1216,205 +1226,221 @@ export default function PesananMasuk() {
         ) : (
           <div className="grid grid-cols-1 gap-4">
 
-            {bookings.map((b) => (
-              <div
-                key={b.id}
-                className="bg-white p-6 rounded-lg shadow-md border-l-4 border-blue-500 flex flex-col md:flex-row justify-between items-center gap-4"
-              >
-                <div className="w-full">
+            {bookings.map((b) => {
+              const bookingDestinations =
+                parseDestinationCoords(b.tujuan_coords)
 
-                  <p className="text-sm text-gray-500 mb-1">
-                    Tujuan:{' '}
-                    <span className="font-bold text-black">
-                      {b.tujuan}
-                    </span>
-                  </p>
+              return (
+                <div
+                  key={b.id}
+                  className="bg-white p-6 rounded-lg shadow-md border-l-4 border-blue-500 flex flex-col md:flex-row justify-between items-center gap-4"
+                >
+                  <div className="w-full">
 
-                  <p className="text-sm text-gray-500 mb-1">
-                    Tanggal:{' '}
-                    {new Date(
-                      b.tanggal_mulai
-                    ).toLocaleDateString('id-ID')}
-                    {' '}({b.durasi_hari} hari)
-                  </p>
-
-                  {/* STATUS KOORDINAT TUJUAN */}
-                  <div className="mt-2 text-xs">
-                    {parseDestinationCoords(b.tujuan_coords).length > 0 ? (
-                      <span className="text-green-700 font-medium">
-                        ✓ Koordinat tujuan tersedia
+                    <p className="text-sm text-gray-500 mb-1">
+                      Tujuan:{' '}
+                      <span className="font-bold text-black">
+                        {b.tujuan}
                       </span>
-                    ) : (
-                      <span className="text-orange-600 font-medium">
-                        ⚠ Koordinat tujuan belum tersedia
-                      </span>
-                    )}
-                  </div>
+                    </p>
 
-                  {/* RINCIAN PENDAPATAN */}
-                  <div className="mt-2 bg-gray-50 p-3 rounded-lg border border-gray-200">
+                    <p className="text-sm text-gray-500 mb-1">
+                      Tanggal:{' '}
+                      {new Date(
+                        b.tanggal_mulai
+                      ).toLocaleDateString('id-ID')}
+                      {' '}({b.durasi_hari} hari)
+                    </p>
 
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">
-                        Total Harga:
-                      </span>
+                    {/* STATUS DAN DAFTAR KOORDINAT TUJUAN */}
+                    <div className="mt-2 text-xs">
+                      {bookingDestinations.length > 0 ? (
+                        <div className="text-green-700 font-medium">
+                          <p>
+                            ✓ {bookingDestinations.length} titik tujuan tersedia
+                          </p>
 
-                      <span className="font-bold text-gray-800">
-                        {formatCurrency(b.total_harga)}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between items-center text-sm text-red-500">
-                      <span>Biaya Admin (App):</span>
-
-                      <span className="font-bold">
-                        - {formatCurrency(getAdminFee())}
-                      </span>
-                    </div>
-
-                    <div className="flex justify-between items-center text-sm border-t pt-1 mt-1">
-                      <span className="font-bold text-gray-800">
-                        Pendapatan Bersih:
-                      </span>
-
-                      <span className="font-bold text-green-600">
-                        {formatCurrency(
-                          Number(b.total_harga || 0) -
-                            getAdminFee()
-                        )}
-                      </span>
-                    </div>
-
-                  </div>
-
-                  {/* STATUS PEMBAYARAN */}
-                  <div className="mt-2">
-
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs text-gray-500">
-                        Pembayaran:
-                      </span>
-
-                      {b.payment_status === 'paid_off' ? (
-                        <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-1 rounded">
-                          ✅ Lunas DP
-                        </span>
-                      ) : b.payment_status === 'dp_paid' ? (
-                        <span className="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded">
-                          ⏳ Menunggu Verifikasi Admin
-                        </span>
+                          <div className="mt-2 space-y-1">
+                            {bookingDestinations.map((point) => (
+                              <p key={point.urutan}>
+                                Tujuan {point.urutan}:{' '}
+                                {point.nama || 'Nama tujuan tidak tersedia'}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
                       ) : (
-                        <span className="bg-red-100 text-red-700 text-xs font-bold px-2 py-1 rounded">
-                          ❌ Belum Bayar DP
+                        <span className="text-orange-600 font-medium">
+                          ⚠ Koordinat tujuan belum tersedia
                         </span>
                       )}
                     </div>
 
-                    {/* SISA TAGIHAN */}
-                    {b.dp_amount > 0 && (
-                      <div className="bg-orange-50 border border-orange-200 p-2 rounded text-sm">
-                        <span className="text-orange-800 font-medium">
-                          💵 Sisa yang harus ditagih ke Customer:{' '}
+                    {/* RINCIAN PENDAPATAN */}
+                    <div className="mt-2 bg-gray-50 p-3 rounded-lg border border-gray-200">
+
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">
+                          Total Harga:
                         </span>
 
-                        <span className="font-bold text-orange-600">
+                        <span className="font-bold text-gray-800">
+                          {formatCurrency(b.total_harga)}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-sm text-red-500">
+                        <span>Biaya Admin (App):</span>
+
+                        <span className="font-bold">
+                          - {formatCurrency(getAdminFee())}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-sm border-t pt-1 mt-1">
+                        <span className="font-bold text-gray-800">
+                          Pendapatan Bersih:
+                        </span>
+
+                        <span className="font-bold text-green-600">
                           {formatCurrency(
-                            b.remaining_amount
+                            Number(b.total_harga || 0) -
+                              getAdminFee()
                           )}
                         </span>
+                      </div>
+
+                    </div>
+
+                    {/* STATUS PEMBAYARAN */}
+                    <div className="mt-2">
+
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs text-gray-500">
+                          Pembayaran:
+                        </span>
+
+                        {b.payment_status === 'paid_off' ? (
+                          <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-1 rounded">
+                            ✅ Lunas DP
+                          </span>
+                        ) : b.payment_status === 'dp_paid' ? (
+                          <span className="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded">
+                            ⏳ Menunggu Verifikasi Admin
+                          </span>
+                        ) : (
+                          <span className="bg-red-100 text-red-700 text-xs font-bold px-2 py-1 rounded">
+                            ❌ Belum Bayar DP
+                          </span>
+                        )}
+                      </div>
+
+                      {/* SISA TAGIHAN */}
+                      {b.dp_amount > 0 && (
+                        <div className="bg-orange-50 border border-orange-200 p-2 rounded text-sm">
+                          <span className="text-orange-800 font-medium">
+                            💵 Sisa yang harus ditagih ke Customer:{' '}
+                          </span>
+
+                          <span className="font-bold text-orange-600">
+                            {formatCurrency(
+                              b.remaining_amount
+                            )}
+                          </span>
+                        </div>
+                      )}
+
+                    </div>
+
+                    {/* STATUS PESANAN */}
+                    <p className="text-sm mt-2">
+                      Status Pesanan:
+
+                      <span
+                        className={`ml-2 px-2 py-1 rounded text-xs font-bold uppercase ${
+                          b.status === 'pending'
+                            ? 'bg-yellow-100 text-yellow-700'
+                            : b.status === 'diterima'
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {b.status}
+                      </span>
+                    </p>
+
+                  </div>
+
+                  {/* TOMBOL AKSI */}
+                  <div className="flex flex-col md:flex-row gap-2 w-full md:w-auto mt-4 md:mt-0">
+
+                    {/* CHAT */}
+                    <button
+                      onClick={() =>
+                        router.push(`/chat/${b.id}`)
+                      }
+                      className="relative bg-blue-100 text-blue-700 px-4 py-2 rounded font-bold hover:bg-blue-200 flex items-center justify-center gap-1"
+                    >
+                      💬 Chat
+
+                      {b.unread_count > 0 && (
+                        <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-1">
+                          {b.unread_count}
+                        </span>
+                      )}
+                    </button>
+
+                    {/* TERIMA / TOLAK */}
+                    {b.status === 'pending' && (
+                      <>
+                        <button
+                          onClick={() =>
+                            updateStatus(b.id, 'diterima')
+                          }
+                          className="flex-1 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
+                        >
+                          Terima
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            updateStatus(b.id, 'ditolak')
+                          }
+                          className="flex-1 bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700"
+                        >
+                          Tolak
+                        </button>
+                      </>
+                    )}
+
+                    {/* PELACAKAN GPS */}
+                    {b.status === 'diterima' && (
+                      <div className="w-full md:w-auto">
+
+                        {tracking === b.id ? (
+                          <button
+                            onClick={stopTracking}
+                            className="w-full bg-red-600 text-white px-4 py-2 rounded font-bold hover:bg-red-700"
+                          >
+                            ⏹️ Akhiri Perjalanan
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => startTracking(b)}
+                            disabled={tracking !== null}
+                            className="w-full bg-green-600 text-white px-4 py-2 rounded font-bold hover:bg-green-700 disabled:bg-gray-400"
+                          >
+                            ▶️ Mulai Perjalanan
+                          </button>
+                        )}
+
                       </div>
                     )}
 
                   </div>
-
-                  {/* STATUS PESANAN */}
-                  <p className="text-sm mt-2">
-                    Status Pesanan:
-
-                    <span
-                      className={`ml-2 px-2 py-1 rounded text-xs font-bold uppercase ${
-                        b.status === 'pending'
-                          ? 'bg-yellow-100 text-yellow-700'
-                          : b.status === 'diterima'
-                          ? 'bg-green-100 text-green-700'
-                          : 'bg-red-100 text-red-700'
-                      }`}
-                    >
-                      {b.status}
-                    </span>
-                  </p>
-
                 </div>
-
-                {/* TOMBOL AKSI */}
-                <div className="flex flex-col md:flex-row gap-2 w-full md:w-auto mt-4 md:mt-0">
-
-                  {/* CHAT */}
-                  <button
-                    onClick={() =>
-                      router.push(`/chat/${b.id}`)
-                    }
-                    className="relative bg-blue-100 text-blue-700 px-4 py-2 rounded font-bold hover:bg-blue-200 flex items-center justify-center gap-1"
-                  >
-                    💬 Chat
-
-                    {b.unread_count > 0 && (
-                      <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-1">
-                        {b.unread_count}
-                      </span>
-                    )}
-                  </button>
-
-                  {/* TERIMA / TOLAK */}
-                  {b.status === 'pending' && (
-                    <>
-                      <button
-                        onClick={() =>
-                          updateStatus(b.id, 'diterima')
-                        }
-                        className="flex-1 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
-                      >
-                        Terima
-                      </button>
-
-                      <button
-                        onClick={() =>
-                          updateStatus(b.id, 'ditolak')
-                        }
-                        className="flex-1 bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700"
-                      >
-                        Tolak
-                      </button>
-                    </>
-                  )}
-
-                  {/* PELACAKAN GPS */}
-                  {b.status === 'diterima' && (
-                    <div className="w-full md:w-auto">
-
-                      {tracking === b.id ? (
-                        <button
-                          onClick={stopTracking}
-                          className="w-full bg-red-600 text-white px-4 py-2 rounded font-bold hover:bg-red-700"
-                        >
-                          ⏹️ Akhiri Perjalanan
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => startTracking(b)}
-                          disabled={tracking !== null}
-                          className="w-full bg-green-600 text-white px-4 py-2 rounded font-bold hover:bg-green-700 disabled:bg-gray-400"
-                        >
-                          ▶️ Mulai Perjalanan
-                        </button>
-                      )}
-
-                    </div>
-                  )}
-
-                </div>
-              </div>
-            ))}
+              )
+            })}
 
           </div>
         )}
