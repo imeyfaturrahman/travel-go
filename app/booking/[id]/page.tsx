@@ -108,8 +108,6 @@ function FormBookingContent() {
 
   // =====================================================
   // AMBIL KOORDINAT GPS CUSTOMER
-  // GPS HANYA UNTUK MENGARAHKAN PETA
-  // CUSTOMER TETAP MEMILIH TITIK SECARA MANUAL
   // =====================================================
 
   const getCurrentGPS = (): Promise<{
@@ -192,10 +190,8 @@ function FormBookingContent() {
     setMapType('pickup')
 
     try {
-      // Ambil GPS Customer terlebih dahulu.
       const gps = await getCurrentGPS()
 
-      // GPS menjadi posisi awal peta dan pin awal.
       setMapDraftLatitude(gps.lat)
       setMapDraftLongitude(gps.lng)
 
@@ -205,7 +201,6 @@ function FormBookingContent() {
     } catch (error: any) {
       console.error('GPS penjemputan:', error)
 
-      // Jika GPS gagal, gunakan koordinat yang pernah dipilih.
       setMapDraftLatitude(pickupLatitude)
       setMapDraftLongitude(pickupLongitude)
 
@@ -232,10 +227,8 @@ function FormBookingContent() {
     setMapTargetIndex(index)
 
     try {
-      // Ambil GPS Customer terlebih dahulu.
       const gps = await getCurrentGPS()
 
-      // GPS menjadi posisi awal peta dan pin awal.
       setMapDraftLatitude(gps.lat)
       setMapDraftLongitude(gps.lng)
 
@@ -245,7 +238,6 @@ function FormBookingContent() {
     } catch (error: any) {
       console.error('GPS tujuan:', error)
 
-      // Jika GPS gagal, gunakan koordinat tujuan sebelumnya.
       setMapDraftLatitude(point.lat)
       setMapDraftLongitude(point.lng)
 
@@ -358,8 +350,6 @@ function FormBookingContent() {
           mapDraftLatitude !== null &&
           mapDraftLongitude !== null
 
-        // Jika GPS tersedia, peta langsung menuju lokasi GPS.
-        // Jika tidak, gunakan koordinat sebelumnya atau Indonesia.
         const initialCenter: [number, number] = hasSelectedPoint
           ? [mapDraftLatitude!, mapDraftLongitude!]
           : [-2.5, 118]
@@ -413,12 +403,10 @@ function FormBookingContent() {
           }
         }
 
-        // Pasang pin awal pada GPS atau koordinat yang tersedia.
         if (hasSelectedPoint) {
           updateMarker(mapDraftLatitude!, mapDraftLongitude!)
         }
 
-        // Customer tetap dapat mengetuk peta untuk memilih titik manual.
         map.on('click', (event: any) => {
           updateMarker(
             event.latlng.lat,
@@ -459,7 +447,6 @@ function FormBookingContent() {
 
   // =====================================================
   // KONFIRMASI TITIK PETA
-  // KOORDINAT PENJEMPUTAN LANGSUNG DISIMPAN KE STATE
   // =====================================================
 
   const confirmMapLocation = () => {
@@ -486,12 +473,9 @@ function FormBookingContent() {
     }
 
     if (mapType === 'pickup') {
-      // Simpan koordinat penjemputan langsung.
       setPickupLatitude(mapDraftLatitude)
       setPickupLongitude(mapDraftLongitude)
 
-      // Jika alamat belum diketik, isi otomatis dengan koordinat.
-      // Jika sudah ada alamat, jangan menimpanya.
       setLokasiTeks((previous) => {
         if (previous.trim()) return previous
 
@@ -533,15 +517,10 @@ function FormBookingContent() {
 
   // =====================================================
   // JIKA ALAMAT PENJEMPUTAN DIUBAH
-  // KOORDINAT TIDAK DIHAPUS
   // =====================================================
 
   const handleLokasiChange = (value: string) => {
     setLokasiTeks(value)
-
-    // Koordinat yang sudah dipilih di peta tetap dipertahankan.
-    // Mengedit teks alamat tidak menghapus titik jemput.
-
     setPesan('')
   }
 
@@ -552,6 +531,31 @@ function FormBookingContent() {
   const handleTujuanChange = (value: string) => {
     setTujuan(value)
     setPesan('')
+  }
+
+  // =====================================================
+  // FUNGSI HITUNG WAKTU BOOKING
+  // =====================================================
+
+  const getBookingStart = (booking: any): Date => {
+    return new Date(
+      `${booking.tanggal_mulai}T${booking.jam_jemput || '08:00'}:00`
+    )
+  }
+
+  const getBookingEnd = (booking: any): Date => {
+    if (booking.tanggal_selesai && booking.jam_selesai) {
+      return new Date(
+        `${booking.tanggal_selesai}T${booking.jam_selesai}:00`
+      )
+    }
+
+    const start = getBookingStart(booking)
+    const totalJam = Number(booking.total_jam) || 8
+
+    return new Date(
+      start.getTime() + totalJam * 60 * 60 * 1000
+    )
   }
 
   // =====================================================
@@ -638,53 +642,68 @@ function FormBookingContent() {
   }, [driverId, router])
 
   // =====================================================
-  // LOGIKA TANGGAL DAN JAM
+  // LOGIKA TANGGAL
+  // TIDAK MENGUNCI TANGGAL KOSONG SETELAH BOOKING
   // =====================================================
 
   useEffect(() => {
-    if (driverBookings.length === 0) {
-      const today = new Date()
+    const today = new Date()
 
-      setMinDate(
-        `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-      )
+    const todayString =
+      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
 
+    // Hanya tanggal yang sudah lewat yang dibatasi.
+    setMinDate(todayString)
+    setMinTime('')
+  }, [])
+
+  // =====================================================
+  // JAM MINIMUM BERDASARKAN JADWAL DAN JEDA 8 JAM
+  // =====================================================
+
+  useEffect(() => {
+    if (!tanggalMulai) {
       setMinTime('')
       return
     }
 
-    let latestEnd = new Date(0)
+    const now = new Date()
+    const todayString =
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
-    driverBookings.forEach((b) => {
-      const bEnd =
-        b.tanggal_selesai && b.jam_selesai
-          ? new Date(`${b.tanggal_selesai}T${b.jam_selesai}`)
-          : new Date(
-              new Date(
-                `${b.tanggal_mulai}T${b.jam_jemput || '08:00'}`
-              ).getTime() +
-                ((b.total_jam || 8) * 60 * 60 * 1000)
-            )
+    let earliestTime = ''
 
-      if (!isNaN(bEnd.getTime()) && bEnd > latestEnd) {
-        latestEnd = bEnd
+    // Jika memilih hari ini, jam tidak boleh di masa lalu.
+    if (tanggalMulai === todayString) {
+      earliestTime =
+        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+    }
+
+    // Cari masa jeda booking yang mengenai tanggal pilihan.
+    driverBookings.forEach((booking) => {
+      const bookingEnd = getBookingEnd(booking)
+
+      if (isNaN(bookingEnd.getTime())) return
+
+      const cooldownEnd = new Date(
+        bookingEnd.getTime() + 8 * 60 * 60 * 1000
+      )
+
+      const cooldownDate =
+        `${cooldownEnd.getFullYear()}-${String(cooldownEnd.getMonth() + 1).padStart(2, '0')}-${String(cooldownEnd.getDate()).padStart(2, '0')}`
+
+      if (cooldownDate === tanggalMulai) {
+        const cooldownTime =
+          `${String(cooldownEnd.getHours()).padStart(2, '0')}:${String(cooldownEnd.getMinutes()).padStart(2, '0')}`
+
+        if (!earliestTime || cooldownTime > earliestTime) {
+          earliestTime = cooldownTime
+        }
       }
     })
 
-    if (latestEnd.getTime() === 0) return
-
-    const cooldownEnd = new Date(
-      latestEnd.getTime() + 8 * 60 * 60 * 1000
-    )
-
-    setMinDate(
-      `${cooldownEnd.getFullYear()}-${String(cooldownEnd.getMonth() + 1).padStart(2, '0')}-${String(cooldownEnd.getDate()).padStart(2, '0')}`
-    )
-
-    setMinTime(
-      `${String(cooldownEnd.getHours()).padStart(2, '0')}:${String(cooldownEnd.getMinutes()).padStart(2, '0')}`
-    )
-  }, [driverBookings])
+    setMinTime(earliestTime)
+  }, [tanggalMulai, driverBookings])
 
   // =====================================================
   // OTOMATISASI TANGGAL SELESAI
@@ -721,12 +740,20 @@ function FormBookingContent() {
     )
   }, [tanggalMulai, jamJemput, paketDurasi, jumlahHari])
 
+  // =====================================================
+  // VALIDASI JAM PENJEMPUTAN
+  // =====================================================
+
   const handleJamChange = (e: ChangeEvent<HTMLInputElement>) => {
     const waktuDipilih = e.target.value
 
-    if (tanggalMulai === minDate && minTime && waktuDipilih < minTime) {
+    if (
+      tanggalMulai === minDate &&
+      minTime &&
+      waktuDipilih < minTime
+    ) {
       alert(
-        `Pada tanggal ini, jam penjemputan minimal adalah ${minTime} (Setelah jeda 8 jam).`
+        `Jam penjemputan minimal adalah ${minTime} pada tanggal yang dipilih.`
       )
 
       setJamJemput('')
@@ -738,28 +765,63 @@ function FormBookingContent() {
 
   // =====================================================
   // CEK KETERSEDIAAN DRIVER
+  // MEMERIKSA RENTANG BOOKING DAN JEDA 8 JAM
   // =====================================================
 
   const checkAvailability = () => {
-    if (!tanggalMulai || !jamJemput) return true
+    if (
+      !tanggalMulai ||
+      !jamJemput ||
+      !tanggalSelesai ||
+      !jamSelesai
+    ) {
+      return true
+    }
 
-    const startBooking = new Date(`${tanggalMulai}T${jamJemput}:00`)
+    const startBooking = new Date(
+      `${tanggalMulai}T${jamJemput}:00`
+    )
 
-    for (const b of driverBookings) {
-      const bEnd =
-        b.tanggal_selesai && b.jam_selesai
-          ? new Date(`${b.tanggal_selesai}T${b.jam_selesai}:00`)
-          : new Date(
-              new Date(
-                `${b.tanggal_mulai}T${b.jam_jemput || '08:00'}:00`
-              ).getTime() +
-                ((b.total_jam || 8) * 60 * 60 * 1000)
-            )
+    const endBooking = new Date(
+      `${tanggalSelesai}T${jamSelesai}:00`
+    )
+
+    if (
+      isNaN(startBooking.getTime()) ||
+      isNaN(endBooking.getTime()) ||
+      endBooking <= startBooking
+    ) {
+      return false
+    }
+
+    // Akhir booking baru ditambah jeda 8 jam.
+    const newBookingCooldownEnd = new Date(
+      endBooking.getTime() + 8 * 60 * 60 * 1000
+    )
+
+    for (const booking of driverBookings) {
+      const existingStart = getBookingStart(booking)
+      const existingEnd = getBookingEnd(booking)
 
       if (
-        startBooking <
-        new Date(bEnd.getTime() + 8 * 60 * 60 * 1000)
+        isNaN(existingStart.getTime()) ||
+        isNaN(existingEnd.getTime())
       ) {
+        continue
+      }
+
+      // Booking lama juga memiliki jeda 8 jam.
+      const existingCooldownEnd = new Date(
+        existingEnd.getTime() + 8 * 60 * 60 * 1000
+      )
+
+      // Rentang booking baru tidak boleh bersinggungan
+      // dengan jadwal lama maupun masa jedanya.
+      const bentrok =
+        startBooking < existingCooldownEnd &&
+        newBookingCooldownEnd > existingStart
+
+      if (bentrok) {
         return false
       }
     }
@@ -812,9 +874,6 @@ function FormBookingContent() {
       return alert('Pilih mobil terlebih dahulu.')
     }
 
-    // Alamat teks tidak wajib.
-    // Titik koordinat penjemputan tetap wajib dipilih.
-
     if (
       pickupLatitude === null ||
       pickupLongitude === null
@@ -861,15 +920,15 @@ function FormBookingContent() {
       )
     }
 
-    if (!checkAvailability()) {
-      return alert(
-        'Maaf, driver sedang ada jadwal. Harap pilih tanggal minimal 8 jam setelah jadwal selesai pesanan sebelumnya.'
-      )
-    }
-
     if (!tanggalMulai || !jamJemput || !tanggalSelesai || !jamSelesai) {
       return alert(
         'Lengkapi tanggal dan jam penjemputan terlebih dahulu.'
+      )
+    }
+
+    if (!checkAvailability()) {
+      return alert(
+        'Maaf, jadwal driver bentrok atau masih dalam masa jeda 8 jam. Silakan pilih tanggal atau jam lainnya.'
       )
     }
 
@@ -894,8 +953,6 @@ function FormBookingContent() {
           ? 24 * parseInt(jumlahHari || '1')
           : parseInt(paketDurasi)
 
-      // Simpan semua tujuan sesuai urutan.
-      // Koordinat ini merupakan hasil pilihan manual Customer.
       const tujuanCoords = destinationPoints.map((point, index) => ({
         urutan: index + 1,
         lat: Number(point.lat),
@@ -903,8 +960,6 @@ function FormBookingContent() {
         nama: point.nama.trim() || `Tujuan ${index + 1}`
       }))
 
-      // Jika Customer belum mengetik alamat,
-      // simpan keterangan otomatis berdasarkan koordinat.
       const lokasiJemputFinal =
         lokasiTeks.trim() ||
         `Titik jemput dari peta (${pickupLatitude}, ${pickupLongitude})`
@@ -1125,15 +1180,18 @@ function FormBookingContent() {
           </div>
 
           {/* JADWAL DRIVER */}
-          {minDate && driverBookings.length > 0 && (
-            <div className="bg-red-50 border border-red-200 p-3 rounded-xl text-red-700 text-xs">
-              Driver ini memiliki jadwal aktif. Tanggal mulai dikunci minimal pada{' '}
-              <strong>
-                {new Date(minDate).toLocaleDateString('id-ID')}
-              </strong>{' '}
-              {minTime &&
-                `dan jika memilih tanggal tersebut, jam jemput minimal jam ${minTime}`}{' '}
-              (Setelah masa jeda 8 jam).
+          {driverBookings.length > 0 && (
+            <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl text-blue-800 text-xs">
+              <p className="font-bold mb-1">
+                Informasi Ketersediaan Driver
+              </p>
+
+              <p>
+                Anda tetap dapat memilih tanggal yang kosong meskipun
+                driver sudah memiliki jadwal booking di tanggal lain.
+                Sistem akan memeriksa benturan waktu dan menerapkan
+                jeda 8 jam setelah perjalanan selesai.
+              </p>
             </div>
           )}
 
@@ -1148,7 +1206,11 @@ function FormBookingContent() {
                 type="date"
                 value={tanggalMulai}
                 min={minDate}
-                onChange={(e) => setTanggalMulai(e.target.value)}
+                onChange={(e) => {
+                  setTanggalMulai(e.target.value)
+                  setJamJemput('')
+                  setPesan('')
+                }}
                 required
                 className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none"
               />
@@ -1162,7 +1224,7 @@ function FormBookingContent() {
               <input
                 type="time"
                 value={jamJemput}
-                min={tanggalMulai === minDate ? minTime : undefined}
+                min={tanggalMulai ? minTime || undefined : undefined}
                 onChange={handleJamChange}
                 required
                 className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none"
