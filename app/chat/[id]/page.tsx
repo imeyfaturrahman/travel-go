@@ -27,10 +27,9 @@ function ChatRoomContent() {
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const userIdRef = useRef<string | null>(null)
-  const mountedRef = useRef(true)
 
   // =====================================================
-  // FUNGSI MENAMBAHKAN PESAN TANPA DUPLIKAT
+  // MENAMBAHKAN / MEMPERBARUI PESAN TANPA DUPLIKAT
   // =====================================================
   const addOrUpdateMessage = (message: any) => {
     setMessages(prev => {
@@ -38,7 +37,9 @@ function ChatRoomContent() {
 
       if (exists) {
         return prev.map(m =>
-          m.id === message.id ? { ...m, ...message } : m
+          m.id === message.id
+            ? { ...m, ...message }
+            : m
         )
       }
 
@@ -61,7 +62,7 @@ function ChatRoomContent() {
   }, [messages])
 
   // =====================================================
-  // AMBIL USER, PESAN AWAL, DAN AKTIFKAN REALTIME
+  // AMBIL USER, PESAN AWAL, DAN REALTIME
   // =====================================================
   useEffect(() => {
     if (!bookingId) return
@@ -69,10 +70,10 @@ function ChatRoomContent() {
     let active = true
     let channel: ReturnType<typeof supabase.channel> | null = null
 
-    mountedRef.current = true
-
     const initializeChat = async () => {
       try {
+        setLoading(true)
+
         const {
           data: { session },
           error: sessionError
@@ -90,7 +91,7 @@ function ChatRoomContent() {
         userIdRef.current = session.user.id
         setUser(session.user)
 
-        // Pasang listener sebelum mengambil pesan awal.
+        // PASANG REALTIME LISTENER
         channel = supabase
           .channel(`chat-${bookingId}`)
           .on(
@@ -101,44 +102,49 @@ function ChatRoomContent() {
               table: 'messages',
               filter: `booking_id=eq.${bookingId}`
             },
-            async (payload) => {
+            async (payload: any) => {
               if (!active) return
 
-              const incomingMessage = payload.new as any
+              const incomingMessage = payload.new
 
+              // Tampilkan pesan tanpa duplikat.
               addOrUpdateMessage(incomingMessage)
 
-              // Jika pesan dari lawan bicara,
-              // tandai sebagai sudah dibaca.
+              // Tandai pesan lawan bicara sudah dibaca.
               if (
                 incomingMessage.sender_id !== userIdRef.current
               ) {
-                await supabase
+                const { error } = await supabase
                   .from('messages')
                   .update({ is_read: true })
                   .eq('id', incomingMessage.id)
+
+                if (error) {
+                  console.error('GAGAL MENANDAI PESAN:', error.message)
+                }
               }
             }
           )
           .on(
             'postgres_changes',
             {
-              event: 'postgres_changes',
+              event: 'UPDATE',
               schema: 'public',
               table: 'messages',
               filter: `booking_id=eq.${bookingId}`
             },
-            (payload) => {
+            (payload: any) => {
               if (!active) return
 
-              if (payload.eventType === 'UPDATE') {
-                addOrUpdateMessage(payload.new)
-              }
+              // Perbarui status centang pesan.
+              addOrUpdateMessage(payload.new)
             }
           )
-          .subscribe()
+          .subscribe((status: any) => {
+            console.log('STATUS CHAT REALTIME:', status)
+          })
 
-        // Ambil pesan awal dari database.
+        // AMBIL PESAN AWAL
         const { data, error } = await supabase
           .from('messages')
           .select('*')
@@ -149,8 +155,7 @@ function ChatRoomContent() {
 
         if (!active) return
 
-        // Gabungkan pesan awal dengan pesan Realtime
-        // agar pesan yang masuk selama proses fetch tidak hilang.
+        // Gabungkan data awal dengan pesan Realtime.
         setMessages(prev => {
           const combined = [...(data || [])]
 
@@ -167,17 +172,22 @@ function ChatRoomContent() {
           )
         })
 
-        // Tandai pesan dari lawan bicara sebagai sudah dibaca.
-        await supabase
+        // TANDAI PESAN LAWAN BICARA SUDAH DIBACA
+        const { error: readError } = await supabase
           .from('messages')
           .update({ is_read: true })
           .eq('booking_id', bookingId)
           .neq('sender_id', session.user.id)
           .eq('is_read', false)
 
+        if (readError) {
+          console.error('GAGAL UPDATE STATUS BACA:', readError.message)
+        }
+
       } catch (error: any) {
         console.error('GAGAL MEMUAT CHAT:', error)
         alert('Gagal memuat obrolan: ' + error.message)
+
       } finally {
         if (active) {
           setLoading(false)
@@ -189,7 +199,6 @@ function ChatRoomContent() {
 
     return () => {
       active = false
-      mountedRef.current = false
 
       if (channel) {
         supabase.removeChannel(channel)
@@ -207,7 +216,7 @@ function ChatRoomContent() {
 
     if (!pesanText || !user || sending) return
 
-    const tempId = `temp-${Date.now()}-${Math.random()}`
+    const tempId = `temp-${Date.now()}`
 
     const optimisticMessage = {
       id: tempId,
@@ -220,7 +229,7 @@ function ChatRoomContent() {
       is_delivered: true
     }
 
-    // Tampilkan langsung tanpa menunggu Supabase.
+    // LANGSUNG TAMPIL DI OBROLAN
     addOrUpdateMessage(optimisticMessage)
     setNewMessage('')
     setSending(true)
@@ -240,15 +249,17 @@ function ChatRoomContent() {
 
       if (error) throw error
 
-      // Ganti pesan sementara dengan data asli dari database.
+      // GANTI PESAN SEMENTARA DENGAN DATA DATABASE
       setMessages(prev =>
-        prev.map(m => m.id === tempId ? data : m)
+        prev.map(m =>
+          m.id === tempId ? data : m
+        )
       )
 
     } catch (error: any) {
       console.error('GAGAL MENGIRIM PESAN:', error)
 
-      // Hapus pesan sementara jika gagal dikirim.
+      // HAPUS PESAN SEMENTARA JIKA GAGAL
       setMessages(prev =>
         prev.filter(m => m.id !== tempId)
       )
@@ -272,7 +283,6 @@ function ChatRoomContent() {
 
     if (!file || !user || uploading) return
 
-    // Batasi format dan ukuran file.
     const allowedTypes = [
       'image/jpeg',
       'image/jpg',
@@ -296,10 +306,10 @@ function ChatRoomContent() {
 
     const extension = file.name.split('.').pop() || 'jpg'
     const fileName = `${bookingId}-${Date.now()}.${extension}`
-
-    const tempId = `temp-${Date.now()}-${Math.random()}`
+    const tempId = `temp-${Date.now()}`
 
     try {
+      // UPLOAD KE STORAGE
       const { error: uploadError } = await supabase.storage
         .from('chat-images')
         .upload(fileName, file)
@@ -323,9 +333,10 @@ function ChatRoomContent() {
         is_delivered: true
       }
 
-      // Tampilkan foto langsung.
+      // TAMPILKAN FOTO LANGSUNG
       addOrUpdateMessage(optimisticMessage)
 
+      // SIMPAN KE DATABASE
       const { data, error } = await supabase
         .from('messages')
         .insert({
@@ -341,7 +352,9 @@ function ChatRoomContent() {
       if (error) throw error
 
       setMessages(prev =>
-        prev.map(m => m.id === tempId ? data : m)
+        prev.map(m =>
+          m.id === tempId ? data : m
+        )
       )
 
     } catch (error: any) {
@@ -360,7 +373,7 @@ function ChatRoomContent() {
   }
 
   // =====================================================
-  // TAMPILAN LOADING
+  // LOADING
   // =====================================================
   if (loading || !user) {
     return (
@@ -437,7 +450,7 @@ function ChatRoomContent() {
                   </p>
                 )}
 
-                {/* JAM DAN STATUS CENTANG */}
+                {/* JAM DAN CENTANG */}
                 <div
                   className={`flex items-center justify-end gap-1 mt-1 ${
                     isMine ? 'text-blue-200' : 'text-gray-400'
@@ -506,7 +519,7 @@ function ChatRoomContent() {
       {/* INPUT PESAN */}
       <div className="bg-white p-3 border-t flex items-center gap-2">
 
-        {/* TOMBOL FOTO */}
+        {/* UPLOAD FOTO */}
         <label className="cursor-pointer bg-gray-100 p-2 rounded-full hover:bg-gray-200">
 
           {uploading ? '⏳' : '📷'}
@@ -521,7 +534,7 @@ function ChatRoomContent() {
 
         </label>
 
-        {/* FORM KIRIM PESAN */}
+        {/* FORM KIRIM */}
         <form
           onSubmit={handleSendMessage}
           className="flex-grow flex gap-2"
