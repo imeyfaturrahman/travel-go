@@ -48,20 +48,14 @@ function FormBookingContent() {
 
   // MULTI TITIK TUJUAN
   const [destinationPoints, setDestinationPoints] = useState<DestinationPoint[]>([
-    {
-      urutan: 1,
-      lat: null,
-      lng: null,
-      nama: 'Tujuan 1'
-    }
+    { urutan: 1, lat: null, lng: null, nama: 'Tujuan 1' }
   ])
 
-  // STATE PETA BERSAMA
+  // STATE PETA
   const [showPickupMap, setShowPickupMap] = useState(false)
   const [mapType, setMapType] = useState<MapType>('pickup')
   const [mapTargetIndex, setMapTargetIndex] = useState(0)
   const [mapLoading, setMapLoading] = useState(false)
-
   const [mapDraftLatitude, setMapDraftLatitude] = useState<number | null>(null)
   const [mapDraftLongitude, setMapDraftLongitude] = useState<number | null>(null)
 
@@ -77,16 +71,42 @@ function FormBookingContent() {
   const [tanggalSelesai, setTanggalSelesai] = useState('')
   const [jamSelesai, setJamSelesai] = useState('')
 
-  // STATE PEMBATASAN TANGGAL DAN JAM
+  // BATAS TANGGAL
   const [minDate, setMinDate] = useState('')
   const [minTime, setMinTime] = useState('')
 
-  // STATE JADWAL DRIVER
+  // JADWAL DRIVER
   const [driverBookings, setDriverBookings] = useState<any[]>([])
 
-  // STATE PEMBAYARAN DP
+  // PEMBAYARAN DP
   const [metodePembayaran, setMetodePembayaran] = useState<'full' | 'dp'>('full')
   const [persenDp, setPersenDp] = useState('30')
+
+  // =====================================================
+  // HELPER TANGGAL LOKAL
+  // =====================================================
+
+  const getLocalDateString = (date: Date = new Date()) => {
+    const year = date.getFullYear()
+    const month = String(date.getMonth() + 1).padStart(2, '0')
+    const day = String(date.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+
+  const parseLocalDateTime = (date: string, time: string) => {
+    if (!date) return null
+
+    const [year, month, day] = date.split('-').map(Number)
+    const [hour, minute] = (time || '08:00').split(':').map(Number)
+
+    if (
+      !year || !month || !day ||
+      Number.isNaN(hour) || Number.isNaN(minute)
+    ) return null
+
+    const result = new Date(year, month - 1, day, hour, minute, 0, 0)
+    return Number.isNaN(result.getTime()) ? null : result
+  }
 
   // =====================================================
   // VALIDASI TITIK TUJUAN
@@ -94,26 +114,22 @@ function FormBookingContent() {
 
   const allDestinationsValid =
     destinationPoints.length > 0 &&
-    destinationPoints.every(
-      (point) =>
-        point.lat !== null &&
-        point.lng !== null &&
-        Number.isFinite(Number(point.lat)) &&
-        Number.isFinite(Number(point.lng)) &&
-        Number(point.lat) >= -90 &&
-        Number(point.lat) <= 90 &&
-        Number(point.lng) >= -180 &&
-        Number(point.lng) <= 180
+    destinationPoints.every(point =>
+      point.lat !== null &&
+      point.lng !== null &&
+      Number.isFinite(Number(point.lat)) &&
+      Number.isFinite(Number(point.lng)) &&
+      Number(point.lat) >= -90 &&
+      Number(point.lat) <= 90 &&
+      Number(point.lng) >= -180 &&
+      Number(point.lng) <= 180
     )
 
   // =====================================================
-  // AMBIL KOORDINAT GPS CUSTOMER
+  // GPS CUSTOMER
   // =====================================================
 
-  const getCurrentGPS = (): Promise<{
-    lat: number
-    lng: number
-  }> => {
+  const getCurrentGPS = (): Promise<{ lat: number; lng: number }> => {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
         reject(new Error('Browser tidak mendukung GPS.'))
@@ -121,24 +137,19 @@ function FormBookingContent() {
       }
 
       navigator.geolocation.getCurrentPosition(
-        (position) => {
-          resolve({
-            lat: position.coords.latitude,
-            lng: position.coords.longitude
-          })
-        },
-        (error) => {
+        position => resolve({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude
+        }),
+        error => {
           let message = 'Gagal mendapatkan lokasi GPS.'
 
           if (error.code === error.PERMISSION_DENIED) {
-            message =
-              'Izin lokasi ditolak. Aktifkan izin lokasi pada browser Anda.'
+            message = 'Izin lokasi ditolak. Aktifkan izin lokasi pada browser Anda.'
           } else if (error.code === error.POSITION_UNAVAILABLE) {
-            message =
-              'Lokasi GPS tidak tersedia. Pastikan layanan lokasi perangkat aktif.'
+            message = 'Lokasi GPS tidak tersedia. Pastikan layanan lokasi perangkat aktif.'
           } else if (error.code === error.TIMEOUT) {
-            message =
-              'Pengambilan GPS terlalu lama. Silakan coba kembali.'
+            message = 'Pengambilan GPS terlalu lama. Silakan coba kembali.'
           }
 
           reject(new Error(message))
@@ -177,12 +188,11 @@ function FormBookingContent() {
     }
 
     const rate = rates[driverCurrency as keyof typeof rates] || 1
-
     return Math.ceil(feeIDR / rate)
   }
 
   // =====================================================
-  // BUKA PETA PENJEMPUTAN DENGAN GPS CUSTOMER
+  // BUKA PETA PENJEMPUTAN
   // =====================================================
 
   const openPickupMap = async () => {
@@ -191,35 +201,24 @@ function FormBookingContent() {
 
     try {
       const gps = await getCurrentGPS()
-
       setMapDraftLatitude(gps.lat)
       setMapDraftLongitude(gps.lng)
-
       setShowPickupMap(true)
-
-      console.log('GPS awal penjemputan:', gps)
     } catch (error: any) {
       console.error('GPS penjemputan:', error)
-
       setMapDraftLatitude(pickupLatitude)
       setMapDraftLongitude(pickupLongitude)
-
-      setPesan(
-        error.message ||
-          'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.'
-      )
-
+      setPesan(error.message || 'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.')
       setShowPickupMap(true)
     }
   }
 
   // =====================================================
-  // BUKA PETA TUJUAN DENGAN GPS CUSTOMER
+  // BUKA PETA TUJUAN
   // =====================================================
 
   const openDestinationMap = async (index: number) => {
     const point = destinationPoints[index]
-
     if (!point) return
 
     setPesan('')
@@ -228,24 +227,14 @@ function FormBookingContent() {
 
     try {
       const gps = await getCurrentGPS()
-
       setMapDraftLatitude(gps.lat)
       setMapDraftLongitude(gps.lng)
-
       setShowPickupMap(true)
-
-      console.log(`GPS awal tujuan ${index + 1}:`, gps)
     } catch (error: any) {
       console.error('GPS tujuan:', error)
-
       setMapDraftLatitude(point.lat)
       setMapDraftLongitude(point.lng)
-
-      setPesan(
-        error.message ||
-          'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.'
-      )
-
+      setPesan(error.message || 'GPS tidak berhasil didapatkan. Anda tetap dapat memilih lokasi secara manual.')
       setShowPickupMap(true)
     }
   }
@@ -255,20 +244,15 @@ function FormBookingContent() {
   // =====================================================
 
   const addDestinationPoint = () => {
-    setDestinationPoints((previous) => {
-      const nextNumber = previous.length + 1
-
-      return [
-        ...previous,
-        {
-          urutan: nextNumber,
-          lat: null,
-          lng: null,
-          nama: `Tujuan ${nextNumber}`
-        }
-      ]
-    })
-
+    setDestinationPoints(previous => [
+      ...previous,
+      {
+        urutan: previous.length + 1,
+        lat: null,
+        lng: null,
+        nama: `Tujuan ${previous.length + 1}`
+      }
+    ])
     setPesan('')
   }
 
@@ -277,30 +261,22 @@ function FormBookingContent() {
   // =====================================================
 
   const removeDestinationPoint = (index: number) => {
-    setDestinationPoints((previous) => {
-      const updated = previous
+    setDestinationPoints(previous =>
+      previous
         .filter((_, i) => i !== index)
-        .map((point, i) => ({
-          ...point,
-          urutan: i + 1
-        }))
-
-      return updated
-    })
-
+        .map((point, i) => ({ ...point, urutan: i + 1 }))
+    )
     setPesan('')
   }
 
   // =====================================================
-  // UBAH NAMA TITIK TUJUAN
+  // UBAH NAMA TUJUAN
   // =====================================================
 
   const updateDestinationName = (index: number, value: string) => {
-    setDestinationPoints((previous) =>
+    setDestinationPoints(previous =>
       previous.map((point, i) =>
-        i === index
-          ? { ...point, nama: value }
-          : point
+        i === index ? { ...point, nama: value } : point
       )
     )
   }
@@ -334,12 +310,9 @@ function FormBookingContent() {
         if (cancelled || !mapContainerRef.current) return
 
         const locationIcon = L.icon({
-          iconUrl:
-            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
-          iconRetinaUrl:
-            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
-          shadowUrl:
-            'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
+          iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon.png',
+          iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-icon-2x.png',
+          shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/images/marker-shadow.png',
           iconSize: [25, 41],
           iconAnchor: [12, 41],
           popupAnchor: [1, -34],
@@ -347,34 +320,27 @@ function FormBookingContent() {
         })
 
         const hasSelectedPoint =
-          mapDraftLatitude !== null &&
-          mapDraftLongitude !== null
+          mapDraftLatitude !== null && mapDraftLongitude !== null
 
         const initialCenter: [number, number] = hasSelectedPoint
           ? [mapDraftLatitude!, mapDraftLongitude!]
           : [-2.5, 118]
 
-        const initialZoom = hasSelectedPoint ? 16 : 5
-
         map = L.map(mapContainerRef.current, {
           center: initialCenter,
-          zoom: initialZoom
+          zoom: hasSelectedPoint ? 16 : 5
         })
 
         leafletMapRef.current = map
 
-        L.tileLayer(
-          'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-          {
-            attribution: '&copy; OpenStreetMap contributors',
-            maxZoom: 19
-          }
-        ).addTo(map)
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors',
+          maxZoom: 19
+        }).addTo(map)
 
-        const markerLabel =
-          mapType === 'pickup'
-            ? 'Lokasi Penjemputan Customer'
-            : `Lokasi Tujuan ${mapTargetIndex + 1}`
+        const markerLabel = mapType === 'pickup'
+          ? 'Lokasi Penjemputan Customer'
+          : `Lokasi Tujuan ${mapTargetIndex + 1}`
 
         const updateMarker = (lat: number, lng: number) => {
           if (!map) return
@@ -392,7 +358,6 @@ function FormBookingContent() {
 
             marker.on('dragend', () => {
               const position = marker.getLatLng()
-
               setMapDraftLatitude(position.lat)
               setMapDraftLongitude(position.lng)
             })
@@ -408,26 +373,18 @@ function FormBookingContent() {
         }
 
         map.on('click', (event: any) => {
-          updateMarker(
-            event.latlng.lat,
-            event.latlng.lng
-          )
+          updateMarker(event.latlng.lat, event.latlng.lng)
         })
 
         requestAnimationFrame(() => {
-          if (!cancelled && map) {
-            map.invalidateSize()
-          }
+          if (!cancelled && map) map.invalidateSize()
         })
 
         setMapLoading(false)
-
       } catch (error) {
         console.error('Gagal memuat peta:', error)
         setMapLoading(false)
-        setPesan(
-          'Peta gagal dimuat. Periksa koneksi internet dan coba kembali.'
-        )
+        setPesan('Peta gagal dimuat. Periksa koneksi internet dan coba kembali.')
       }
     }
 
@@ -435,11 +392,7 @@ function FormBookingContent() {
 
     return () => {
       cancelled = true
-
-      if (map) {
-        map.remove()
-      }
-
+      if (map) map.remove()
       leafletMapRef.current = null
       leafletMarkerRef.current = null
     }
@@ -450,13 +403,8 @@ function FormBookingContent() {
   // =====================================================
 
   const confirmMapLocation = () => {
-    if (
-      mapDraftLatitude === null ||
-      mapDraftLongitude === null
-    ) {
-      alert(
-        'Silakan ketuk peta terlebih dahulu untuk menentukan titik lokasi.'
-      )
+    if (mapDraftLatitude === null || mapDraftLongitude === null) {
+      alert('Silakan ketuk peta terlebih dahulu untuk menentukan titik lokasi.')
       return
     }
 
@@ -476,57 +424,32 @@ function FormBookingContent() {
       setPickupLatitude(mapDraftLatitude)
       setPickupLongitude(mapDraftLongitude)
 
-      setLokasiTeks((previous) => {
-        if (previous.trim()) return previous
-
-        return `Titik jemput dari peta (${mapDraftLatitude.toFixed(8)}, ${mapDraftLongitude.toFixed(8)})`
-      })
+      setLokasiTeks(previous =>
+        previous.trim()
+          ? previous
+          : `Titik jemput dari peta (${mapDraftLatitude.toFixed(8)}, ${mapDraftLongitude.toFixed(8)})`
+      )
 
       setPesan('Titik penjemputan berhasil dipilih dan disimpan.')
-
-      console.log('Koordinat penjemputan:', {
-        lat: mapDraftLatitude,
-        lng: mapDraftLongitude
-      })
     } else {
-      setDestinationPoints((previous) =>
+      setDestinationPoints(previous =>
         previous.map((point, index) =>
           index === mapTargetIndex
-            ? {
-                ...point,
-                lat: mapDraftLatitude,
-                lng: mapDraftLongitude
-              }
+            ? { ...point, lat: mapDraftLatitude, lng: mapDraftLongitude }
             : point
         )
       )
 
-      setPesan(
-        `Titik tujuan ${mapTargetIndex + 1} berhasil dipilih dari peta.`
-      )
-
-      console.log('Koordinat tujuan:', {
-        urutan: mapTargetIndex + 1,
-        lat: mapDraftLatitude,
-        lng: mapDraftLongitude
-      })
+      setPesan(`Titik tujuan ${mapTargetIndex + 1} berhasil dipilih dari peta.`)
     }
 
     setShowPickupMap(false)
   }
 
-  // =====================================================
-  // JIKA ALAMAT PENJEMPUTAN DIUBAH
-  // =====================================================
-
   const handleLokasiChange = (value: string) => {
     setLokasiTeks(value)
     setPesan('')
   }
-
-  // =====================================================
-  // JIKA KETERANGAN TUJUAN DIUBAH
-  // =====================================================
 
   const handleTujuanChange = (value: string) => {
     setTujuan(value)
@@ -534,28 +457,89 @@ function FormBookingContent() {
   }
 
   // =====================================================
-  // FUNGSI HITUNG WAKTU BOOKING
+  // HITUNG WAKTU BOOKING LAMA
   // =====================================================
 
   const getBookingStart = (booking: any): Date => {
-    return new Date(
-      `${booking.tanggal_mulai}T${booking.jam_jemput || '08:00'}:00`
-    )
+    return parseLocalDateTime(
+      booking.tanggal_mulai,
+      booking.jam_jemput || '08:00'
+    ) || new Date(NaN)
   }
 
   const getBookingEnd = (booking: any): Date => {
+    const start = getBookingStart(booking)
+
     if (booking.tanggal_selesai && booking.jam_selesai) {
-      return new Date(
-        `${booking.tanggal_selesai}T${booking.jam_selesai}:00`
+      const end = parseLocalDateTime(
+        booking.tanggal_selesai,
+        booking.jam_selesai
       )
+
+      if (end && end > start) return end
     }
 
-    const start = getBookingStart(booking)
     const totalJam = Number(booking.total_jam) || 8
 
-    return new Date(
-      start.getTime() + totalJam * 60 * 60 * 1000
-    )
+    return new Date(start.getTime() + totalJam * 60 * 60 * 1000)
+  }
+
+  // =====================================================
+  // CEK TANGGAL SUDAH DIPAKAI BOOKING ATAU BELUM
+  // TANGGAL MULAI DAN TANGGAL SELESAI SAMA-SAMA DIBLOKIR
+  // =====================================================
+
+  const isDateBooked = (dateString: string) => {
+    return driverBookings.some(booking => {
+      const startDate = booking.tanggal_mulai
+      let endDate = booking.tanggal_selesai
+
+      if (!startDate) return false
+
+      if (!endDate) {
+        const start = getBookingStart(booking)
+        const end = getBookingEnd(booking)
+        if (Number.isNaN(end.getTime())) return false
+        endDate = getLocalDateString(end)
+      }
+
+      // Termasuk tanggal mulai dan tanggal selesai.
+      return dateString >= startDate && dateString <= endDate
+    })
+  }
+
+  // =====================================================
+  // DAFTAR TANGGAL TERSEDIA
+  // TANGGAL BOOKING TIDAK DIMASUKKAN KE PILIHAN
+  // =====================================================
+
+  const availableDates: string[] = []
+
+  if (minDate) {
+    const startDate = new Date(`${minDate}T00:00:00`)
+
+    // Menyediakan pilihan tanggal sampai 365 hari ke depan.
+    for (let i = 0; i <= 365; i++) {
+      const candidate = new Date(startDate)
+      candidate.setDate(startDate.getDate() + i)
+
+      const dateString = getLocalDateString(candidate)
+
+      if (!isDateBooked(dateString)) {
+        availableDates.push(dateString)
+      }
+    }
+  }
+
+  const formatDateOption = (dateString: string) => {
+    const date = new Date(`${dateString}T00:00:00`)
+
+    return date.toLocaleDateString('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    })
   }
 
   // =====================================================
@@ -570,9 +554,7 @@ function FormBookingContent() {
           error: sessionError
         } = await supabase.auth.getSession()
 
-        if (sessionError) {
-          console.error('Gagal mengambil sesi:', sessionError)
-        }
+        if (sessionError) console.error('Gagal mengambil sesi:', sessionError)
 
         if (!session) {
           router.push('/login')
@@ -587,9 +569,7 @@ function FormBookingContent() {
           .eq('id', driverId)
           .single()
 
-        if (driverError) {
-          console.error('Gagal mengambil data driver:', driverError)
-        }
+        if (driverError) console.error('Gagal mengambil data driver:', driverError)
 
         setDriver(driverData)
         setDriverCurrency(driverData?.mata_uang || 'IDR')
@@ -599,22 +579,14 @@ function FormBookingContent() {
           .select('*')
           .eq('driver_id', driverId)
 
-        if (carsError) {
-          console.error('Gagal mengambil mobil:', carsError)
-        }
+        if (carsError) console.error('Gagal mengambil mobil:', carsError)
 
         if (carsData) {
           setCars(carsData)
-
-          if (carsData.length > 0) {
-            setSelectedCar(carsData[0])
-          }
+          if (carsData.length > 0) setSelectedCar(carsData[0])
         }
 
-        const today = new Date()
-
-        const todayString =
-          `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+        const todayString = getLocalDateString()
 
         const { data: bookingsData, error: bookingsError } = await supabase
           .from('bookings')
@@ -627,10 +599,7 @@ function FormBookingContent() {
           console.error('Gagal mengambil jadwal driver:', bookingsError)
         }
 
-        if (bookingsData) {
-          setDriverBookings(bookingsData)
-        }
-
+        setDriverBookings(bookingsData || [])
       } catch (error) {
         console.error('Kesalahan memuat form:', error)
       } finally {
@@ -642,24 +611,12 @@ function FormBookingContent() {
   }, [driverId, router])
 
   // =====================================================
-  // LOGIKA TANGGAL
-  // TIDAK MENGUNCI TANGGAL KOSONG SETELAH BOOKING
+  // TANGGAL MINIMUM DAN JAM MINIMUM HARI INI
   // =====================================================
 
   useEffect(() => {
-    const today = new Date()
-
-    const todayString =
-      `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
-
-    // Hanya tanggal yang sudah lewat yang dibatasi.
-    setMinDate(todayString)
-    setMinTime('')
+    setMinDate(getLocalDateString())
   }, [])
-
-  // =====================================================
-  // JAM MINIMUM BERDASARKAN JADWAL DAN JEDA 8 JAM
-  // =====================================================
 
   useEffect(() => {
     if (!tanggalMulai) {
@@ -667,46 +624,22 @@ function FormBookingContent() {
       return
     }
 
-    const now = new Date()
-    const todayString =
-      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const todayString = getLocalDateString()
 
-    let earliestTime = ''
-
-    // Jika memilih hari ini, jam tidak boleh di masa lalu.
     if (tanggalMulai === todayString) {
-      earliestTime =
+      const now = new Date()
+      setMinTime(
         `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-    }
-
-    // Cari masa jeda booking yang mengenai tanggal pilihan.
-    driverBookings.forEach((booking) => {
-      const bookingEnd = getBookingEnd(booking)
-
-      if (isNaN(bookingEnd.getTime())) return
-
-      const cooldownEnd = new Date(
-        bookingEnd.getTime() + 8 * 60 * 60 * 1000
       )
-
-      const cooldownDate =
-        `${cooldownEnd.getFullYear()}-${String(cooldownEnd.getMonth() + 1).padStart(2, '0')}-${String(cooldownEnd.getDate()).padStart(2, '0')}`
-
-      if (cooldownDate === tanggalMulai) {
-        const cooldownTime =
-          `${String(cooldownEnd.getHours()).padStart(2, '0')}:${String(cooldownEnd.getMinutes()).padStart(2, '0')}`
-
-        if (!earliestTime || cooldownTime > earliestTime) {
-          earliestTime = cooldownTime
-        }
-      }
-    })
-
-    setMinTime(earliestTime)
-  }, [tanggalMulai, driverBookings])
+    } else {
+      // Jam untuk tanggal lain tidak dibatasi oleh jam hari ini.
+      // Benturan booking diperiksa melalui checkAvailability().
+      setMinTime('')
+    }
+  }, [tanggalMulai])
 
   // =====================================================
-  // OTOMATISASI TANGGAL SELESAI
+  // OTOMATISASI TANGGAL DAN JAM SELESAI
   // =====================================================
 
   useEffect(() => {
@@ -723,17 +656,19 @@ function FormBookingContent() {
           ? 12
           : 24 * parseInt(jumlahHari || '1')
 
-    const [tahun, bulan, hari] = tanggalMulai.split('-').map(Number)
-    const [jam, menit] = jamJemput.split(':').map(Number)
+    const start = parseLocalDateTime(tanggalMulai, jamJemput)
+
+    if (!start) {
+      setTanggalSelesai('')
+      setJamSelesai('')
+      return
+    }
 
     const dateSelesai = new Date(
-      new Date(tahun, bulan - 1, hari, jam, menit).getTime() +
-        totalDurasiJam * 60 * 60 * 1000
+      start.getTime() + totalDurasiJam * 60 * 60 * 1000
     )
 
-    setTanggalSelesai(
-      `${dateSelesai.getFullYear()}-${String(dateSelesai.getMonth() + 1).padStart(2, '0')}-${String(dateSelesai.getDate()).padStart(2, '0')}`
-    )
+    setTanggalSelesai(getLocalDateString(dateSelesai))
 
     setJamSelesai(
       `${String(dateSelesai.getHours()).padStart(2, '0')}:${String(dateSelesai.getMinutes()).padStart(2, '0')}`
@@ -748,53 +683,42 @@ function FormBookingContent() {
     const waktuDipilih = e.target.value
 
     if (
-      tanggalMulai === minDate &&
+      tanggalMulai === getLocalDateString() &&
       minTime &&
       waktuDipilih < minTime
     ) {
-      alert(
-        `Jam penjemputan minimal adalah ${minTime} pada tanggal yang dipilih.`
-      )
-
+      alert(`Jam penjemputan minimal adalah ${minTime} pada hari ini.`)
       setJamJemput('')
       return
     }
 
     setJamJemput(waktuDipilih)
+    setPesan('')
   }
 
   // =====================================================
-  // CEK KETERSEDIAAN DRIVER
-  // MEMERIKSA RENTANG BOOKING DAN JEDA 8 JAM
+  // CEK KETERSEDIAAN RENTANG BOOKING
   // =====================================================
 
   const checkAvailability = () => {
-    if (
-      !tanggalMulai ||
-      !jamJemput ||
-      !tanggalSelesai ||
-      !jamSelesai
-    ) {
+    if (!tanggalMulai || !jamJemput || !tanggalSelesai || !jamSelesai) {
       return true
     }
 
-    const startBooking = new Date(
-      `${tanggalMulai}T${jamJemput}:00`
-    )
-
-    const endBooking = new Date(
-      `${tanggalSelesai}T${jamSelesai}:00`
-    )
+    const startBooking = parseLocalDateTime(tanggalMulai, jamJemput)
+    const endBooking = parseLocalDateTime(tanggalSelesai, jamSelesai)
 
     if (
-      isNaN(startBooking.getTime()) ||
-      isNaN(endBooking.getTime()) ||
+      !startBooking ||
+      !endBooking ||
       endBooking <= startBooking
     ) {
       return false
     }
 
-    // Akhir booking baru ditambah jeda 8 jam.
+    // Tanggal mulai yang sudah terpakai tidak boleh dipilih.
+    if (isDateBooked(tanggalMulai)) return false
+
     const newBookingCooldownEnd = new Date(
       endBooking.getTime() + 8 * 60 * 60 * 1000
     )
@@ -804,26 +728,22 @@ function FormBookingContent() {
       const existingEnd = getBookingEnd(booking)
 
       if (
-        isNaN(existingStart.getTime()) ||
-        isNaN(existingEnd.getTime())
-      ) {
-        continue
-      }
+        Number.isNaN(existingStart.getTime()) ||
+        Number.isNaN(existingEnd.getTime())
+      ) continue
 
-      // Booking lama juga memiliki jeda 8 jam.
       const existingCooldownEnd = new Date(
         existingEnd.getTime() + 8 * 60 * 60 * 1000
       )
 
-      // Rentang booking baru tidak boleh bersinggungan
-      // dengan jadwal lama maupun masa jedanya.
+      // Booking baru tidak boleh masuk ke jadwal lama
+      // atau masa jeda 8 jam setelah booking lama.
+      // Jeda booking baru juga harus selesai sebelum jadwal berikutnya.
       const bentrok =
         startBooking < existingCooldownEnd &&
         newBookingCooldownEnd > existingStart
 
-      if (bentrok) {
-        return false
-      }
+      if (bentrok) return false
     }
 
     return true
@@ -860,7 +780,7 @@ function FormBookingContent() {
   }
 
   // =====================================================
-  // SIMPAN BOOKING + MULTI KOORDINAT TUJUAN
+  // SIMPAN BOOKING
   // =====================================================
 
   const handleBooking = async (e: FormEvent<HTMLFormElement>) => {
@@ -870,17 +790,10 @@ function FormBookingContent() {
       return alert('Sesi Customer tidak ditemukan. Silakan login ulang.')
     }
 
-    if (!selectedCar) {
-      return alert('Pilih mobil terlebih dahulu.')
-    }
+    if (!selectedCar) return alert('Pilih mobil terlebih dahulu.')
 
-    if (
-      pickupLatitude === null ||
-      pickupLongitude === null
-    ) {
-      return alert(
-        'Tentukan titik lokasi penjemputan melalui peta terlebih dahulu.'
-      )
+    if (pickupLatitude === null || pickupLongitude === null) {
+      return alert('Tentukan titik lokasi penjemputan melalui peta terlebih dahulu.')
     }
 
     if (
@@ -902,16 +815,15 @@ function FormBookingContent() {
       return alert('Tambahkan minimal satu titik tujuan perjalanan.')
     }
 
-    const invalidDestination = destinationPoints.find(
-      (point) =>
-        point.lat === null ||
-        point.lng === null ||
-        !Number.isFinite(Number(point.lat)) ||
-        !Number.isFinite(Number(point.lng)) ||
-        Number(point.lat) < -90 ||
-        Number(point.lat) > 90 ||
-        Number(point.lng) < -180 ||
-        Number(point.lng) > 180
+    const invalidDestination = destinationPoints.find(point =>
+      point.lat === null ||
+      point.lng === null ||
+      !Number.isFinite(Number(point.lat)) ||
+      !Number.isFinite(Number(point.lng)) ||
+      Number(point.lat) < -90 ||
+      Number(point.lat) > 90 ||
+      Number(point.lng) < -180 ||
+      Number(point.lng) > 180
     )
 
     if (invalidDestination) {
@@ -921,8 +833,13 @@ function FormBookingContent() {
     }
 
     if (!tanggalMulai || !jamJemput || !tanggalSelesai || !jamSelesai) {
+      return alert('Lengkapi tanggal dan jam penjemputan terlebih dahulu.')
+    }
+
+    // Validasi ulang tanggal mulai dan benturan sebelum insert.
+    if (isDateBooked(tanggalMulai)) {
       return alert(
-        'Lengkapi tanggal dan jam penjemputan terlebih dahulu.'
+        'Tanggal yang dipilih sudah memiliki booking. Silakan pilih tanggal lain.'
       )
     }
 
@@ -976,11 +893,10 @@ function FormBookingContent() {
           tanggal_selesai: tanggalSelesai,
           jam_selesai: jamSelesai,
 
-          tujuan: tujuan,
+          tujuan,
           tujuan_coords: tujuanCoords,
 
           lokasi_jemput: lokasiJemputFinal,
-
           lokasi_jemput_lat: pickupLatitude,
           lokasi_jemput_lng: pickupLongitude,
 
@@ -1002,39 +918,33 @@ function FormBookingContent() {
 
       if (error) {
         console.error('Gagal menyimpan booking:', error)
-
         setPesan(`Gagal booking: ${error.message}`)
         setSaving(false)
         return
       }
 
-      // Verifikasi koordinat penjemputan.
       const savedPickup =
         data.lokasi_jemput_lat !== null &&
         data.lokasi_jemput_lat !== undefined &&
         data.lokasi_jemput_lng !== null &&
         data.lokasi_jemput_lng !== undefined
 
-      // Verifikasi seluruh titik tujuan.
       let savedDestinations = false
 
       if (Array.isArray(data.tujuan_coords)) {
         savedDestinations =
           data.tujuan_coords.length === destinationPoints.length &&
-          data.tujuan_coords.every((point: any, index: number) => {
-            return (
-              Number(point.urutan) === index + 1 &&
-              Number.isFinite(Number(point.lat)) &&
-              Number.isFinite(Number(point.lng))
-            )
-          })
+          data.tujuan_coords.every((point: any, index: number) =>
+            Number(point.urutan) === index + 1 &&
+            Number.isFinite(Number(point.lat)) &&
+            Number.isFinite(Number(point.lng))
+          )
       }
 
       if (!savedPickup || !savedDestinations) {
         setPesan(
           'Booking tersimpan, tetapi koordinat jemput atau salah satu tujuan tidak terbaca. Hubungi admin sebelum pembayaran.'
         )
-
         setSaving(false)
         return
       }
@@ -1049,37 +959,25 @@ function FormBookingContent() {
 
     } catch (error: any) {
       console.error('Kesalahan booking:', error)
-
-      setPesan(
-        `Terjadi kesalahan: ${error.message || 'Gagal menyimpan booking.'}`
-      )
-
+      setPesan(`Terjadi kesalahan: ${error.message || 'Gagal menyimpan booking.'}`)
       setSaving(false)
     }
   }
 
   // =====================================================
-  // TAMPILAN LOADING
+  // LOADING
   // =====================================================
 
   if (loading) {
-    return (
-      <div className="p-10 text-center">
-        Memuat form...
-      </div>
-    )
+    return <div className="p-10 text-center">Memuat form...</div>
   }
 
   if (!driver) {
-    return (
-      <div className="p-10 text-center">
-        Driver tidak ditemukan.
-      </div>
-    )
+    return <div className="p-10 text-center">Driver tidak ditemukan.</div>
   }
 
   // =====================================================
-  // TAMPILAN FORM BOOKING
+  // TAMPILAN FORM
   // =====================================================
 
   return (
@@ -1096,31 +994,21 @@ function FormBookingContent() {
           <div className="bg-blue-50 p-4 rounded-xl flex items-center gap-4">
             <div className="w-12 h-12 rounded-full bg-white overflow-hidden shadow-sm">
               {driver.avatar_url ? (
-                <img
-                  src={driver.avatar_url}
-                  alt="Foto Driver"
-                  className="w-full h-full object-cover"
-                />
+                <img src={driver.avatar_url} alt="Foto Driver" className="w-full h-full object-cover" />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-xl">
-                  👤
-                </div>
+                <div className="w-full h-full flex items-center justify-center text-xl">👤</div>
               )}
             </div>
 
             <div>
               <p className="text-xs text-gray-500">Driver:</p>
-              <p className="font-bold text-blue-800">
-                {driver.nama_lengkap}
-              </p>
+              <p className="font-bold text-blue-800">{driver.nama_lengkap}</p>
             </div>
           </div>
 
           {/* PILIH MOBIL */}
           <div>
-            <label className="block text-sm font-bold mb-2">
-              1. Pilih Mobil
-            </label>
+            <label className="block text-sm font-bold mb-2">1. Pilih Mobil</label>
 
             {cars.length === 0 ? (
               <p className="text-red-500 text-sm">
@@ -1128,7 +1016,7 @@ function FormBookingContent() {
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {cars.map((car) => {
+                {cars.map(car => {
                   const isDriverBooked = driverBookings.length > 0
 
                   return (
@@ -1143,15 +1031,9 @@ function FormBookingContent() {
                     >
                       <div className="w-full h-32 bg-gray-100 rounded-lg overflow-hidden mb-2 relative">
                         {car.foto_url ? (
-                          <img
-                            src={car.foto_url}
-                            alt={car.nama_mobil}
-                            className="w-full h-full object-cover"
-                          />
+                          <img src={car.foto_url} alt={car.nama_mobil} className="w-full h-full object-cover" />
                         ) : (
-                          <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">
-                            🚗
-                          </div>
+                          <div className="w-full h-full flex items-center justify-center text-4xl text-gray-300">🚗</div>
                         )}
 
                         {isDriverBooked && (
@@ -1161,9 +1043,7 @@ function FormBookingContent() {
                         )}
                       </div>
 
-                      <h3 className="font-bold text-sm truncate">
-                        {car.nama_mobil}
-                      </h3>
+                      <h3 className="font-bold text-sm truncate">{car.nama_mobil}</h3>
 
                       <p className="text-xs text-gray-500 mt-1">
                         👥 {car.kapasitas_seat} Kursi | 🧳 {car.kapasitas_bagasi}
@@ -1179,18 +1059,14 @@ function FormBookingContent() {
             )}
           </div>
 
-          {/* JADWAL DRIVER */}
+          {/* INFORMASI JADWAL */}
           {driverBookings.length > 0 && (
             <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl text-blue-800 text-xs">
-              <p className="font-bold mb-1">
-                Informasi Ketersediaan Driver
-              </p>
-
+              <p className="font-bold mb-1">Informasi Ketersediaan Driver</p>
               <p>
-                Anda tetap dapat memilih tanggal yang kosong meskipun
-                driver sudah memiliki jadwal booking di tanggal lain.
-                Sistem akan memeriksa benturan waktu dan menerapkan
-                jeda 8 jam setelah perjalanan selesai.
+                Tanggal mulai dan tanggal selesai dari booking yang sudah ada
+                tidak dapat dipilih. Tanggal kosong tetap tersedia. Sistem juga
+                memeriksa benturan jam dan menerapkan jeda 8 jam setelah perjalanan.
               </p>
             </div>
           )}
@@ -1202,18 +1078,35 @@ function FormBookingContent() {
                 2. Tanggal Mulai
               </label>
 
-              <input
-                type="date"
+              <select
                 value={tanggalMulai}
-                min={minDate}
-                onChange={(e) => {
+                onChange={e => {
                   setTanggalMulai(e.target.value)
                   setJamJemput('')
                   setPesan('')
                 }}
                 required
-                className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none"
-              />
+                className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none bg-white"
+              >
+                <option value="">-- Pilih Tanggal Tersedia --</option>
+
+                {availableDates.map(date => (
+                  <option key={date} value={date}>
+                    {formatDateOption(date)}
+                  </option>
+                ))}
+              </select>
+
+              {availableDates.length === 0 && (
+                <p className="text-xs text-red-600 mt-2">
+                  Tidak ada tanggal tersedia dalam periode pilihan.
+                </p>
+              )}
+
+              <p className="text-xs text-gray-500 mt-2">
+                Tanggal yang sudah memiliki booking, termasuk tanggal selesai,
+                otomatis tidak ditampilkan.
+              </p>
             </div>
 
             <div>
@@ -1224,10 +1117,11 @@ function FormBookingContent() {
               <input
                 type="time"
                 value={jamJemput}
-                min={tanggalMulai ? minTime || undefined : undefined}
+                min={tanggalMulai === getLocalDateString() ? minTime || undefined : undefined}
                 onChange={handleJamChange}
                 required
-                className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none"
+                disabled={!tanggalMulai}
+                className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none disabled:bg-gray-100"
               />
             </div>
           </div>
@@ -1240,13 +1134,15 @@ function FormBookingContent() {
 
             <textarea
               value={lokasiTeks}
-              onChange={(e) => handleLokasiChange(e.target.value)}
+              onChange={e => handleLokasiChange(e.target.value)}
               placeholder="Opsional: ketik alamat atau keterangan tambahan lokasi penjemputan"
               className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none h-20"
             />
 
             <p className="text-xs text-gray-500 mt-1">
-              Alamat teks bersifat opsional. Anda cukup memilih titik penjemputan melalui peta. Anda juga dapat menambahkan alamat atau keterangan agar Driver lebih mudah menemukan lokasi.
+              Alamat teks bersifat opsional. Anda cukup memilih titik penjemputan
+              melalui peta. Anda juga dapat menambahkan alamat atau keterangan
+              agar Driver lebih mudah menemukan lokasi.
             </p>
 
             <button
@@ -1258,38 +1154,38 @@ function FormBookingContent() {
               📍 Pilih Titik Jemput di Peta (GPS Otomatis)
             </button>
 
-            {pickupLatitude !== null &&
-              pickupLongitude !== null && (
-                <div className="mt-3 bg-green-50 border border-green-200 rounded-xl p-3">
-                  <p className="text-sm font-bold text-green-700">
-                    ✓ Titik penjemputan berhasil dipilih dan tersimpan
-                  </p>
+            {pickupLatitude !== null && pickupLongitude !== null && (
+              <div className="mt-3 bg-green-50 border border-green-200 rounded-xl p-3">
+                <p className="text-sm font-bold text-green-700">
+                  ✓ Titik penjemputan berhasil dipilih dan tersimpan
+                </p>
 
-                  <div className="text-xs text-gray-700 mt-2">
-                    Latitude: {pickupLatitude.toFixed(8)}
-                    <br />
-                    Longitude: {pickupLongitude.toFixed(8)}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={openPickupMap}
-                    disabled={saving}
-                    className="text-xs text-blue-700 font-bold underline mt-2"
-                  >
-                    Ubah titik lokasi
-                  </button>
+                <div className="text-xs text-gray-700 mt-2">
+                  Latitude: {pickupLatitude.toFixed(8)}
+                  <br />
+                  Longitude: {pickupLongitude.toFixed(8)}
                 </div>
-              )}
+
+                <button
+                  type="button"
+                  onClick={openPickupMap}
+                  disabled={saving}
+                  className="text-xs text-blue-700 font-bold underline mt-2"
+                >
+                  Ubah titik lokasi
+                </button>
+              </div>
+            )}
 
             {pickupLatitude === null && pickupLongitude === null && (
               <p className="text-xs text-orange-600 mt-2">
-                ⚠️ Titik jemput belum dipilih. Peta akan diarahkan ke GPS Customer, lalu pilih titik jemput secara manual.
+                ⚠️ Titik jemput belum dipilih. Peta akan diarahkan ke GPS Customer,
+                lalu pilih titik jemput secara manual.
               </p>
             )}
           </div>
 
-          {/* MULTI TUJUAN PERJALANAN */}
+          {/* MULTI TUJUAN */}
           <div>
             <label className="block text-sm font-bold mb-2">
               5. Tujuan Perjalanan
@@ -1298,21 +1194,20 @@ function FormBookingContent() {
             <input
               type="text"
               value={tujuan}
-              onChange={(e) => handleTujuanChange(e.target.value)}
+              onChange={e => handleTujuanChange(e.target.value)}
               required
               placeholder="Contoh: Wisata Bali - Ubud - Kintamani"
               className="w-full border p-3 rounded-xl focus:ring-2 focus:ring-blue-200 outline-none"
             />
 
             <p className="text-xs text-gray-500 mt-1">
-              Masukkan keterangan umum perjalanan, kemudian tambahkan titik-titik tujuan di bawah ini.
+              Masukkan keterangan umum perjalanan, kemudian tambahkan titik-titik
+              tujuan di bawah ini.
             </p>
 
             <div className="mt-4 flex items-center justify-between gap-2">
               <div>
-                <h3 className="font-bold text-sm">
-                  Daftar Titik Tujuan
-                </h3>
+                <h3 className="font-bold text-sm">Daftar Titik Tujuan</h3>
                 <p className="text-xs text-gray-500">
                   Driver akan mengikuti urutan titik ini.
                 </p>
@@ -1330,16 +1225,12 @@ function FormBookingContent() {
 
             <div className="flex flex-col gap-3 mt-3">
               {destinationPoints.map((point, index) => (
-                <div
-                  key={index}
-                  className="border border-gray-200 rounded-xl p-3 bg-gray-50"
-                >
+                <div key={index} className="border border-gray-200 rounded-xl p-3 bg-gray-50">
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2">
                       <div className="w-8 h-8 rounded-full bg-green-600 text-white flex items-center justify-center font-bold text-sm">
                         {index + 1}
                       </div>
-
                       <span className="font-bold text-sm">
                         Titik Tujuan {index + 1}
                       </span>
@@ -1362,9 +1253,7 @@ function FormBookingContent() {
                   <input
                     type="text"
                     value={point.nama}
-                    onChange={(e) =>
-                      updateDestinationName(index, e.target.value)
-                    }
+                    onChange={e => updateDestinationName(index, e.target.value)}
                     placeholder={`Nama tujuan ${index + 1}`}
                     disabled={saving}
                     className="w-full border p-3 rounded-lg bg-white text-sm outline-none focus:ring-2 focus:ring-green-200"
@@ -1395,7 +1284,8 @@ function FormBookingContent() {
                     </div>
                   ) : (
                     <p className="text-xs text-orange-600 mt-2">
-                      ⚠️ Titik tujuan ini belum dipilih. Peta akan diarahkan ke GPS Customer, lalu pilih titik tujuan secara manual.
+                      ⚠️ Titik tujuan ini belum dipilih. Peta akan diarahkan ke
+                      GPS Customer, lalu pilih titik tujuan secara manual.
                     </p>
                   )}
                 </div>
@@ -1409,15 +1299,14 @@ function FormBookingContent() {
             }`}>
               {allDestinationsValid
                 ? `✓ Semua ${destinationPoints.length} titik tujuan sudah memiliki koordinat.`
-                : `⚠️ ${destinationPoints.filter((point) => point.lat === null || point.lng === null).length} titik tujuan belum dipilih di peta.`}
+                : `⚠️ ${destinationPoints.filter(point => point.lat === null || point.lng === null).length} titik tujuan belum dipilih di peta.`}
             </div>
           </div>
 
-          {/* MODAL PETA BERSAMA */}
+          {/* MODAL PETA */}
           {showPickupMap && (
             <div className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-3 md:p-6">
               <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden">
-
                 <div className="p-4 border-b flex items-center justify-between">
                   <div>
                     <h2 className="font-bold text-lg">
@@ -1427,7 +1316,8 @@ function FormBookingContent() {
                     </h2>
 
                     <p className="text-xs text-gray-500 mt-1">
-                      Peta diarahkan otomatis ke lokasi GPS Customer. Ketuk peta atau geser pin untuk memilih titik yang tepat.
+                      Peta diarahkan otomatis ke lokasi GPS Customer. Ketuk peta
+                      atau geser pin untuk memilih titik yang tepat.
                     </p>
                   </div>
 
@@ -1445,17 +1335,14 @@ function FormBookingContent() {
                     📍 {mapType === 'pickup'
                       ? 'Pilih lokasi rumah, hotel, bandara, terminal, atau titik penjemputan.'
                       : `Pilih lokasi untuk titik tujuan nomor ${mapTargetIndex + 1}.`}
-                    {' '}GPS hanya digunakan untuk mengarahkan peta ke lokasi Customer. Titik yang disimpan adalah lokasi yang dipilih secara manual.
+                    {' '}GPS hanya digunakan untuk mengarahkan peta ke lokasi Customer.
+                    Titik yang disimpan adalah lokasi yang dipilih secara manual.
                   </div>
 
                   <div
                     ref={mapContainerRef}
                     className="w-full rounded-xl border border-gray-300"
-                    style={{
-                      height: '420px',
-                      minHeight: '300px',
-                      zIndex: 1
-                    }}
+                    style={{ height: '420px', minHeight: '300px', zIndex: 1 }}
                   />
 
                   {mapLoading && (
@@ -1464,31 +1351,28 @@ function FormBookingContent() {
                     </p>
                   )}
 
-                  {mapDraftLatitude !== null &&
-                    mapDraftLongitude !== null && (
-                      <div className="mt-3 bg-gray-50 border rounded-lg p-3 text-xs">
-                        <strong className="text-green-700">
-                          Titik yang dipilih:
-                        </strong>
+                  {mapDraftLatitude !== null && mapDraftLongitude !== null && (
+                    <div className="mt-3 bg-gray-50 border rounded-lg p-3 text-xs">
+                      <strong className="text-green-700">Titik yang dipilih:</strong>
 
-                        <div className="mt-1">
-                          Latitude: {mapDraftLatitude.toFixed(8)}
-                          <br />
-                          Longitude: {mapDraftLongitude.toFixed(8)}
-                        </div>
-
-                        <p className="text-gray-500 mt-2">
-                          Geser pin atau ketuk lokasi lain jika posisi belum tepat.
-                        </p>
+                      <div className="mt-1">
+                        Latitude: {mapDraftLatitude.toFixed(8)}
+                        <br />
+                        Longitude: {mapDraftLongitude.toFixed(8)}
                       </div>
-                    )}
 
-                  {mapDraftLatitude === null &&
-                    mapDraftLongitude === null && (
-                      <p className="text-xs text-orange-600 mt-3">
-                        GPS belum tersedia dan belum ada titik dipilih. Ketuk lokasi pada peta untuk memasang pin secara manual.
+                      <p className="text-gray-500 mt-2">
+                        Geser pin atau ketuk lokasi lain jika posisi belum tepat.
                       </p>
-                    )}
+                    </div>
+                  )}
+
+                  {mapDraftLatitude === null && mapDraftLongitude === null && (
+                    <p className="text-xs text-orange-600 mt-3">
+                      GPS belum tersedia dan belum ada titik dipilih. Ketuk lokasi
+                      pada peta untuk memasang pin secara manual.
+                    </p>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3 mt-4">
                     <button
@@ -1571,13 +1455,11 @@ function FormBookingContent() {
 
                 <select
                   value={jumlahHari}
-                  onChange={(e) => setJumlahHari(e.target.value)}
+                  onChange={e => setJumlahHari(e.target.value)}
                   className="w-full border p-2 rounded-lg bg-white"
                 >
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
-                    <option key={num} value={num}>
-                      {num} Hari
-                    </option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(num => (
+                    <option key={num} value={num}>{num} Hari</option>
                   ))}
                 </select>
               </div>
@@ -1659,7 +1541,7 @@ function FormBookingContent() {
 
                 <select
                   value={persenDp}
-                  onChange={(e) => setPersenDp(e.target.value)}
+                  onChange={e => setPersenDp(e.target.value)}
                   className="w-full border p-2 rounded-lg bg-white"
                 >
                   <option value="30">DP 30%</option>
@@ -1677,7 +1559,8 @@ function FormBookingContent() {
           {selectedCar && (
             <div className="bg-orange-50 border border-orange-200 p-4 rounded-xl text-sm">
               <p className="text-orange-800 font-medium">
-                ⚠️ Catatan: Jika perjalanan Anda melewati waktu selesai di atas, akan dikenakan biaya tambahan sebesar{' '}
+                ⚠️ Catatan: Jika perjalanan Anda melewati waktu selesai di atas,
+                akan dikenakan biaya tambahan sebesar{' '}
                 <strong>
                   {formatCurrency(selectedCar.harga_per_jam_lebih || 0)} / jam
                 </strong>.
@@ -1688,9 +1571,7 @@ function FormBookingContent() {
           {/* TOTAL HARGA */}
           <div className="bg-gray-100 p-5 rounded-xl border border-gray-200 mt-2">
             <div className="flex justify-between items-center mb-1">
-              <span className="font-bold text-gray-600">
-                Total Harga:
-              </span>
+              <span className="font-bold text-gray-600">Total Harga:</span>
 
               <span className="text-2xl font-extrabold text-blue-600">
                 {formatCurrency(calculateTotal())}
@@ -1700,20 +1581,14 @@ function FormBookingContent() {
             {metodePembayaran === 'dp' && (
               <>
                 <div className="flex justify-between items-center text-sm mt-2 border-t pt-2">
-                  <span className="text-gray-600">
-                    DP yang harus dibayar sekarang:
-                  </span>
-
+                  <span className="text-gray-600">DP yang harus dibayar sekarang:</span>
                   <span className="font-bold text-green-600">
                     {formatCurrency(calculateDpAmount())}
                   </span>
                 </div>
 
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-gray-600">
-                    Sisa dibayar cash ke Driver:
-                  </span>
-
+                  <span className="text-gray-600">Sisa dibayar cash ke Driver:</span>
                   <span className="font-bold text-orange-600">
                     {formatCurrency(calculateRemaining())}
                   </span>
@@ -1730,6 +1605,8 @@ function FormBookingContent() {
               mapLoading ||
               showPickupMap ||
               cars.length === 0 ||
+              !tanggalMulai ||
+              !jamJemput ||
               !checkAvailability() ||
               pickupLatitude === null ||
               pickupLongitude === null ||
@@ -1761,7 +1638,6 @@ function FormBookingContent() {
             {pesan}
           </div>
         )}
-
       </div>
     </div>
   )
@@ -1769,13 +1645,7 @@ function FormBookingContent() {
 
 export default function FormBooking() {
   return (
-    <Suspense
-      fallback={
-        <div className="p-10 text-center">
-          Memuat form...
-        </div>
-      }
-    >
+    <Suspense fallback={<div className="p-10 text-center">Memuat form...</div>}>
       <FormBookingContent />
     </Suspense>
   )
