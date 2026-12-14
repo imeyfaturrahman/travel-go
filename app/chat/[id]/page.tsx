@@ -120,7 +120,10 @@ function ChatRoomContent() {
                   .eq('id', incomingMessage.id)
 
                 if (error) {
-                  console.error('GAGAL MENANDAI PESAN:', error.message)
+                  console.error(
+                    'GAGAL MENANDAI PESAN:',
+                    error.message
+                  )
                 }
               }
             }
@@ -136,7 +139,7 @@ function ChatRoomContent() {
             (payload: any) => {
               if (!active) return
 
-              // Perbarui status centang pesan.
+              // Perbarui status centang.
               addOrUpdateMessage(payload.new)
             }
           )
@@ -181,7 +184,10 @@ function ChatRoomContent() {
           .eq('is_read', false)
 
         if (readError) {
-          console.error('GAGAL UPDATE STATUS BACA:', readError.message)
+          console.error(
+            'GAGAL UPDATE STATUS BACA:',
+            readError.message
+          )
         }
 
       } catch (error: any) {
@@ -259,7 +265,6 @@ function ChatRoomContent() {
     } catch (error: any) {
       console.error('GAGAL MENGIRIM PESAN:', error)
 
-      // HAPUS PESAN SEMENTARA JIKA GAGAL
       setMessages(prev =>
         prev.filter(m => m.id !== tempId)
       )
@@ -419,6 +424,7 @@ function ChatRoomContent() {
 
         {messages.map(msg => {
           const isMine = msg.sender_id === user.id
+          const isRead = msg.is_read === true
 
           return (
             <div
@@ -450,58 +456,76 @@ function ChatRoomContent() {
                   </p>
                 )}
 
-                {/* JAM DAN CENTANG */}
-                <div
-                  className={`flex items-center justify-end gap-1 mt-1 ${
-                    isMine ? 'text-blue-200' : 'text-gray-400'
-                  }`}
-                >
+                {/* JAM, CENTANG, DAN KETERANGAN */}
+                <div className="flex flex-col items-end mt-2">
 
-                  <span className="text-[10px]">
-                    {new Date(msg.created_at).toLocaleTimeString(
-                      'id-ID',
-                      {
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      }
+                  {/* JAM DAN TANDA CENTANG */}
+                  <div
+                    className={`flex items-center justify-end gap-1 ${
+                      isMine ? 'text-blue-200' : 'text-gray-400'
+                    }`}
+                  >
+
+                    <span className="text-[10px]">
+                      {new Date(msg.created_at).toLocaleTimeString(
+                        'id-ID',
+                        {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        }
+                      )}
+                    </span>
+
+                    {isMine && (
+                      isRead ? (
+
+                        // CENTANG DUA
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="w-3 h-3 text-blue-300"
+                        >
+                          <path d="M18 6 7 17l-5-5" />
+                          <path d="m22 10-7.5 7.5L13 16" />
+                        </svg>
+
+                      ) : (
+
+                        // CENTANG SATU
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="w-3 h-3"
+                        >
+                          <path d="M20 6 9 17l-5-5" />
+                        </svg>
+
+                      )
                     )}
-                  </span>
 
+                  </div>
+
+                  {/* KETERANGAN STATUS PESAN */}
                   {isMine && (
-                    msg.is_read ? (
-
-                      // CENTANG DUA
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="w-3 h-3 text-blue-300"
-                      >
-                        <path d="M18 6 7 17l-5-5" />
-                        <path d="m22 10-7.5 7.5L13 16" />
-                      </svg>
-
-                    ) : (
-
-                      // CENTANG SATU
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        className="w-3 h-3"
-                      >
-                        <path d="M20 6 9 17l-5-5" />
-                      </svg>
-
-                    )
+                    <span
+                      className={`text-[10px] mt-0.5 font-medium ${
+                        isRead
+                          ? 'text-blue-200'
+                          : 'text-blue-100'
+                      }`}
+                    >
+                      {isRead ? 'Dilihat' : 'Terkirim'}
+                    </span>
                   )}
 
                 </div>
