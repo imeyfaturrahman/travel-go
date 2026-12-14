@@ -1,3 +1,4 @@
+
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
@@ -37,7 +38,6 @@ type DestinationPoint = {
 
 // ======================================================
 // MEMBACA DAN MENGURUTKAN KOORDINAT TUJUAN
-// Mendukung format lama dan format multi-tujuan baru
 // ======================================================
 
 function parseDestinationCoords(value: any): DestinationPoint[] {
@@ -378,6 +378,11 @@ export default function PesananMasuk() {
   const watchRef = useRef<number | null>(null)
   const router = useRouter()
 
+  // Mencegah beberapa proses fetch berjalan bersamaan
+  const fetchingRef = useRef(false)
+  const fetchAgainRef = useRef(false)
+  const mountedRef = useRef(true)
+
   // ======================================================
   // MEMUAT LEAFLET DI BROWSER
   // ======================================================
@@ -434,7 +439,6 @@ export default function PesananMasuk() {
         iconAnchor: [21, 21]
       })
 
-      // MARKER TUJUAN DENGAN NOMOR URUT
       const destinationNumberIcon = (number: number) =>
         L.divIcon({
           className: '',
@@ -519,99 +523,235 @@ export default function PesananMasuk() {
 
   // ======================================================
   // AMBIL DATA PESANAN
+  // HANYA PESANAN YANG SUDAH DIVERIFIKASI ADMIN
   // ======================================================
 
   const fetchBookings = async () => {
-    const {
-      data: { session }
-    } = await supabase.auth.getSession()
-
-    if (!session) {
-      router.push('/login')
+    if (fetchingRef.current) {
+      fetchAgainRef.current = true
       return
     }
 
-    setUser(session.user)
+    fetchingRef.current = true
 
-    const { data: profil } = await supabase
-      .from('driver_profiles')
-      .select('mata_uang')
-      .eq('id', session.user.id)
-      .single()
+    try {
+      do {
+        fetchAgainRef.current = false
 
-    if (profil?.mata_uang) {
-      setDriverCurrency(profil.mata_uang)
-    }
+        const {
+          data: { session },
+          error: sessionError
+        } = await supabase.auth.getSession()
 
-    const { data: bookingsData, error } = await supabase
-  .from('bookings')
-  .select('*')
-  .eq('driver_id', session.user.id)
-  .eq('payment_status', 'paid_off')
-  .order('created_at', { ascending: false })
+        if (sessionError) {
+          console.error('Gagal mengambil session:', sessionError.message)
+        }
 
-    if (error) {
-      console.error('Gagal mengambil booking:', error.message)
-      setLoading(false)
-      return
-    }
-
-    if (bookingsData) {
-      const updatedBookings = await Promise.all(
-        bookingsData.map(async (b) => {
-          const { count } = await supabase
-            .from('messages')
-            .select('*', {
-              count: 'exact',
-              head: true
-            })
-            .eq('booking_id', b.id)
-            .eq('is_read', false)
-            .neq('sender_id', session.user.id)
-
-          return {
-            ...b,
-            unread_count: count || 0
+        if (!session) {
+          if (mountedRef.current) {
+            router.push('/login')
           }
-        })
-      )
+          break
+        }
 
-      setBookings(updatedBookings)
+        if (mountedRef.current) {
+          setUser(session.user)
+        }
 
-      setActiveTrip((current: any) => {
-        if (!current) return current
+        const { data: profil, error: profilError } = await supabase
+          .from('driver_profiles')
+          .select('mata_uang')
+          .eq('id', session.user.id)
+          .maybeSingle()
 
-        const updated = updatedBookings.find(
-          (item) => item.id === current.id
-        )
+        if (profilError) {
+          console.error(
+            'Gagal mengambil profil Driver:',
+            profilError.message
+          )
+        }
 
-        return updated || current
-      })
+        if (profil?.mata_uang && mountedRef.current) {
+          setDriverCurrency(profil.mata_uang)
+        }
+
+        const { data: bookingsData, error } = await supabase
+          .from('bookings')
+          .select('*')
+          .eq('driver_id', session.user.id)
+          .eq('payment_status', 'paid_off')
+          .order('created_at', { ascending: false })
+
+        if (error) {
+          console.error(
+            'Gagal mengambil booking:',
+            error.message
+          )
+          break
+        }
+
+        if (bookingsData) {
+          const updatedBookings = await Promise.all(
+            bookingsData.map(async (b) => {
+              const { count, error: messageError } = await supabase
+                .from('messages')
+                .select('*', {
+                  count: 'exact',
+                  head: true
+                })
+                .eq('booking_id', b.id)
+                .eq('is_read', false)
+                .neq('sender_id', session.user.id)
+
+              if (messageError) {
+                console.error(
+                  'Gagal mengambil notifikasi chat:',
+                  messageError.message
+                )
+              }
+
+              return {
+                ...b,
+                unread_count: count || 0
+              }
+            })
+          )
+
+          if (!mountedRef.current) break
+
+          setBookings(updatedBookings)
+
+          setActiveTrip((current: any) => {
+            if (!current) return current
+
+            const updated = updatedBookings.find(
+              (item) => item.id === current.id
+            )
+
+            return updated || current
+          })
+        }
+      } while (fetchAgainRef.current && mountedRef.current)
+    } catch (error) {
+      console.error('Kesalahan fetch pesanan:', error)
+    } finally {
+      fetchingRef.current = false
+
+      if (mountedRef.current) {
+        setLoading(false)
+      }
     }
-
-    setLoading(false)
   }
 
-  useEffect(() => {
-    fetchBookings()
+  // ======================================================
+  // REALTIME PESANAN DAN CHAT
+  // TIDAK PERLU REFRESH HALAMAN
+  // ======================================================
 
-    const channel = supabase
-      .channel('driver-chat-listener')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'messages'
-        },
-        () => {
-          fetchBookings()
-        }
-      )
-      .subscribe()
+  useEffect(() => {
+    mountedRef.current = true
+
+    let chatChannel: any = null
+    let bookingChannel: any = null
+    let active = true
+
+    const initRealtime = async () => {
+      const {
+        data: { session },
+        error
+      } = await supabase.auth.getSession()
+
+      if (!active) return
+
+      if (error) {
+        console.error('Gagal memeriksa login:', error.message)
+      }
+
+      if (!session) {
+        router.push('/login')
+        return
+      }
+
+      const driverId = session.user.id
+
+      // Ambil data awal
+      await fetchBookings()
+
+      if (!active) return
+
+      // ================================================
+      // REALTIME CHAT
+      // ================================================
+
+      chatChannel = supabase
+        .channel(`driver-chat-${driverId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'messages'
+          },
+          (payload: any) => {
+            console.log(
+              'Perubahan chat:',
+              payload.eventType
+            )
+
+            if (active) {
+              fetchBookings()
+            }
+          }
+        )
+        .subscribe((status: string) => {
+          console.log('Realtime Chat:', status)
+        })
+
+      // ================================================
+      // REALTIME BOOKING
+      // MEMANTAU VERIFIKASI ADMIN
+      // ================================================
+
+      bookingChannel = supabase
+        .channel(`driver-bookings-${driverId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'bookings',
+            filter: `driver_id=eq.${driverId}`
+          },
+          (payload: any) => {
+            console.log(
+              'Perubahan pesanan diterima:',
+              payload.eventType,
+              payload.new
+            )
+
+            if (active) {
+              fetchBookings()
+            }
+          }
+        )
+        .subscribe((status: string) => {
+          console.log('Realtime Pesanan:', status)
+        })
+    }
+
+    initRealtime()
 
     return () => {
-      supabase.removeChannel(channel)
+      active = false
+      mountedRef.current = false
+
+      if (chatChannel) {
+        supabase.removeChannel(chatChannel)
+      }
+
+      if (bookingChannel) {
+        supabase.removeChannel(bookingChannel)
+      }
 
       if (watchRef.current !== null) {
         navigator.geolocation?.clearWatch(watchRef.current)
@@ -688,7 +828,7 @@ export default function PesananMasuk() {
   const startTracking = async (booking: any) => {
     if (!user?.id) {
       alert(
-        'Data akun Driver belum siap. Silakan refresh halaman.'
+        'Data akun Driver belum siap. Silakan login ulang.'
       )
       return
     }
@@ -953,10 +1093,7 @@ export default function PesananMasuk() {
           </h1>
 
           <button
-            onClick={() => {
-              router.push('/')
-              router.refresh()
-            }}
+            onClick={() => router.push('/')}
             className="bg-gray-600 text-white px-4 py-2 rounded hover:bg-gray-700"
           >
             Kembali ke Dashboard
