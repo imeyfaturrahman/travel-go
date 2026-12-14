@@ -1,6 +1,15 @@
+
 'use client'
 
-import { Suspense, useEffect, useState, useRef } from 'react'
+import {
+  Suspense,
+  useEffect,
+  useState,
+  useRef,
+  type FormEvent,
+  type ChangeEvent
+} from 'react'
+
 import { supabase } from '../../supabase'
 import { useParams, useRouter } from 'next/navigation'
 
@@ -8,218 +17,550 @@ function ChatRoomContent() {
   const params = useParams()
   const bookingId = params?.id as string
   const router = useRouter()
+
   const [user, setUser] = useState<any>(null)
   const [messages, setMessages] = useState<any[]>([])
   const [newMessage, setNewMessage] = useState('')
   const [uploading, setUploading] = useState(false)
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const [sending, setSending] = useState(false)
+  const [loading, setLoading] = useState(true)
 
-  // Scroll ke bawah setiap kali ada pesan baru
+  const bottomRef = useRef<HTMLDivElement>(null)
+  const userIdRef = useRef<string | null>(null)
+  const mountedRef = useRef(true)
+
+  // =====================================================
+  // FUNGSI MENAMBAHKAN PESAN TANPA DUPLIKAT
+  // =====================================================
+  const addOrUpdateMessage = (message: any) => {
+    setMessages(prev => {
+      const exists = prev.some(m => m.id === message.id)
+
+      if (exists) {
+        return prev.map(m =>
+          m.id === message.id ? { ...m, ...message } : m
+        )
+      }
+
+      return [...prev, message].sort(
+        (a, b) =>
+          new Date(a.created_at).getTime() -
+          new Date(b.created_at).getTime()
+      )
+    })
+  }
+
+  // =====================================================
+  // SCROLL OTOMATIS KE PESAN TERAKHIR
+  // =====================================================
   useEffect(() => {
-    if (bottomRef.current) {
-      bottomRef.current.scrollIntoView({ behavior: 'smooth' })
-    }
+    bottomRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'end'
+    })
   }, [messages])
 
+  // =====================================================
+  // AMBIL USER, PESAN AWAL, DAN AKTIFKAN REALTIME
+  // =====================================================
   useEffect(() => {
     if (!bookingId) return
 
-    const fetchUser = async () => {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) return router.push('/login')
-      setUser(session.user)
-      
-      // Ambil pesan awal
-      const { data } = await supabase.from('messages').select('*').eq('booking_id', bookingId).order('created_at', { ascending: true })
-      if (data) setMessages(data)
+    let active = true
+    let channel: ReturnType<typeof supabase.channel> | null = null
 
-      // Tandai pesan dari lawan bicara sebagai sudah dibaca
-      await supabase
-        .from('messages')
-        .update({ is_read: true })
-        .eq('booking_id', bookingId)
-        .neq('sender_id', session.user.id)
-    }
-    fetchUser()
+    mountedRef.current = true
 
-    // Realtime Listener
-    const channel = supabase.channel(`chat-${bookingId}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `booking_id=eq.${bookingId}` }, async (payload) => {
-        if (payload.new.sender_id !== user?.id) {
-          setMessages((prev) => {
-            if (prev.some(m => m.id === payload.new.id)) return prev
-            return [...prev, payload.new]
-          })
-          // Langsung tandai dibaca jika sedang membuka chat
-          await supabase.from('messages').update({ is_read: true }).eq('id', payload.new.id)
+    const initializeChat = async () => {
+      try {
+        const {
+          data: { session },
+          error: sessionError
+        } = await supabase.auth.getSession()
+
+        if (sessionError) throw sessionError
+
+        if (!session) {
+          router.replace('/login')
+          return
         }
-      })
-      // Listener untuk UPDATE (Saat pesan kita dibaca oleh lawan bicara)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: `booking_id=eq.${bookingId}` }, (payload) => {
-        setMessages((prev) => prev.map(m => m.id === payload.new.id ? payload.new : m))
-      })
-      .subscribe()
 
-    return () => { supabase.removeChannel(channel) }
-  }, [bookingId, user?.id, router])
+        if (!active) return
 
-  const handleSendMessage = async (e: React.FormEvent) => {
+        userIdRef.current = session.user.id
+        setUser(session.user)
+
+        // Pasang listener sebelum mengambil pesan awal.
+        channel = supabase
+          .channel(`chat-${bookingId}`)
+          .on(
+            'postgres_changes',
+            {
+              event: 'INSERT',
+              schema: 'public',
+              table: 'messages',
+              filter: `booking_id=eq.${bookingId}`
+            },
+            async (payload) => {
+              if (!active) return
+
+              const incomingMessage = payload.new as any
+
+              addOrUpdateMessage(incomingMessage)
+
+              // Jika pesan dari lawan bicara,
+              // tandai sebagai sudah dibaca.
+              if (
+                incomingMessage.sender_id !== userIdRef.current
+              ) {
+                await supabase
+                  .from('messages')
+                  .update({ is_read: true })
+                  .eq('id', incomingMessage.id)
+              }
+            }
+          )
+          .on(
+            'postgres_changes',
+            {
+              event: 'postgres_changes',
+              schema: 'public',
+              table: 'messages',
+              filter: `booking_id=eq.${bookingId}`
+            },
+            (payload) => {
+              if (!active) return
+
+              if (payload.eventType === 'UPDATE') {
+                addOrUpdateMessage(payload.new)
+              }
+            }
+          )
+          .subscribe()
+
+        // Ambil pesan awal dari database.
+        const { data, error } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('booking_id', bookingId)
+          .order('created_at', { ascending: true })
+
+        if (error) throw error
+
+        if (!active) return
+
+        // Gabungkan pesan awal dengan pesan Realtime
+        // agar pesan yang masuk selama proses fetch tidak hilang.
+        setMessages(prev => {
+          const combined = [...(data || [])]
+
+          prev.forEach(message => {
+            if (!combined.some(item => item.id === message.id)) {
+              combined.push(message)
+            }
+          })
+
+          return combined.sort(
+            (a, b) =>
+              new Date(a.created_at).getTime() -
+              new Date(b.created_at).getTime()
+          )
+        })
+
+        // Tandai pesan dari lawan bicara sebagai sudah dibaca.
+        await supabase
+          .from('messages')
+          .update({ is_read: true })
+          .eq('booking_id', bookingId)
+          .neq('sender_id', session.user.id)
+          .eq('is_read', false)
+
+      } catch (error: any) {
+        console.error('GAGAL MEMUAT CHAT:', error)
+        alert('Gagal memuat obrolan: ' + error.message)
+      } finally {
+        if (active) {
+          setLoading(false)
+        }
+      }
+    }
+
+    initializeChat()
+
+    return () => {
+      active = false
+      mountedRef.current = false
+
+      if (channel) {
+        supabase.removeChannel(channel)
+      }
+    }
+  }, [bookingId, router])
+
+  // =====================================================
+  // KIRIM PESAN TEKS
+  // =====================================================
+  const handleSendMessage = async (e: FormEvent) => {
     e.preventDefault()
-    if (!newMessage.trim() || !user) return
 
-    const pesanText = newMessage
-    const tempId = `temp-${Date.now()}`
-    
-    const newMsg = {
+    const pesanText = newMessage.trim()
+
+    if (!pesanText || !user || sending) return
+
+    const tempId = `temp-${Date.now()}-${Math.random()}`
+
+    const optimisticMessage = {
       id: tempId,
       booking_id: bookingId,
       sender_id: user.id,
       pesan: pesanText,
+      foto_url: null,
       created_at: new Date().toISOString(),
       is_read: false,
-      is_delivered: true // Anggap sudah terkirim
-    }
-    
-    // Optimistic Update
-    setMessages((prev) => [...prev, newMsg])
-    setNewMessage('')
-
-    // Simpan ke Database
-    const { data, error } = await supabase.from('messages').insert({
-      booking_id: bookingId,
-      sender_id: user.id,
-      pesan: pesanText,
-      is_read: false,
       is_delivered: true
-    }).select()
+    }
 
-    if (!error && data) {
-      setMessages((prev) => prev.map(m => m.id === tempId ? data[0] : m))
+    // Tampilkan langsung tanpa menunggu Supabase.
+    addOrUpdateMessage(optimisticMessage)
+    setNewMessage('')
+    setSending(true)
+
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          booking_id: bookingId,
+          sender_id: user.id,
+          pesan: pesanText,
+          is_read: false,
+          is_delivered: true
+        })
+        .select()
+        .single()
+
+      if (error) throw error
+
+      // Ganti pesan sementara dengan data asli dari database.
+      setMessages(prev =>
+        prev.map(m => m.id === tempId ? data : m)
+      )
+
+    } catch (error: any) {
+      console.error('GAGAL MENGIRIM PESAN:', error)
+
+      // Hapus pesan sementara jika gagal dikirim.
+      setMessages(prev =>
+        prev.filter(m => m.id !== tempId)
+      )
+
+      setNewMessage(pesanText)
+
+      alert('Pesan gagal dikirim: ' + error.message)
+
+    } finally {
+      setSending(false)
     }
   }
 
-  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  // =====================================================
+  // UPLOAD FOTO
+  // =====================================================
+  const handleUploadImage = async (
+    e: ChangeEvent<HTMLInputElement>
+  ) => {
     const file = e.target.files?.[0]
-    if (!file || !user) return
-    setUploading(true)
 
-    const fileName = `${bookingId}-${Date.now()}.${file.name.split('.').pop()}`
-    const { error: uploadError } = await supabase.storage.from('chat-images').upload(fileName, file)
-    
-    if (uploadError) {
-      alert('Gagal upload: ' + uploadError.message)
-      setUploading(false)
+    if (!file || !user || uploading) return
+
+    // Batasi format dan ukuran file.
+    const allowedTypes = [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp'
+    ]
+
+    if (!allowedTypes.includes(file.type)) {
+      alert('Format foto harus JPG, JPEG, PNG, atau WEBP.')
+      e.target.value = ''
       return
     }
 
-    const { data } = supabase.storage.from('chat-images').getPublicUrl(fileName)
-    const tempId = `temp-${Date.now()}`
-    
-    const newMsg = {
-      id: tempId,
-      booking_id: bookingId,
-      sender_id: user.id,
-      foto_url: data.publicUrl,
-      created_at: new Date().toISOString(),
-      is_read: false,
-      is_delivered: true
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Ukuran foto maksimal 5 MB.')
+      e.target.value = ''
+      return
     }
-    
-    setMessages((prev) => [...prev, newMsg])
-    setUploading(false)
 
-    const { data: dbData, error } = await supabase.from('messages').insert({
-      booking_id: bookingId,
-      sender_id: user.id,
-      foto_url: data.publicUrl,
-      is_read: false,
-      is_delivered: true
-    }).select()
+    setUploading(true)
 
-    if (!error && dbData) {
-      setMessages((prev) => prev.map(m => m.id === tempId ? dbData[0] : m))
+    const extension = file.name.split('.').pop() || 'jpg'
+    const fileName = `${bookingId}-${Date.now()}.${extension}`
+
+    const tempId = `temp-${Date.now()}-${Math.random()}`
+
+    try {
+      const { error: uploadError } = await supabase.storage
+        .from('chat-images')
+        .upload(fileName, file)
+
+      if (uploadError) throw uploadError
+
+      const { data: publicData } = supabase.storage
+        .from('chat-images')
+        .getPublicUrl(fileName)
+
+      const imageUrl = publicData.publicUrl
+
+      const optimisticMessage = {
+        id: tempId,
+        booking_id: bookingId,
+        sender_id: user.id,
+        foto_url: imageUrl,
+        pesan: null,
+        created_at: new Date().toISOString(),
+        is_read: false,
+        is_delivered: true
+      }
+
+      // Tampilkan foto langsung.
+      addOrUpdateMessage(optimisticMessage)
+
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          booking_id: bookingId,
+          sender_id: user.id,
+          foto_url: imageUrl,
+          is_read: false,
+          is_delivered: true
+        })
+        .select()
+        .single()
+
+      if (error) throw error
+
+      setMessages(prev =>
+        prev.map(m => m.id === tempId ? data : m)
+      )
+
+    } catch (error: any) {
+      console.error('GAGAL UPLOAD FOTO:', error)
+
+      setMessages(prev =>
+        prev.filter(m => m.id !== tempId)
+      )
+
+      alert('Gagal mengirim foto: ' + error.message)
+
+    } finally {
+      setUploading(false)
+      e.target.value = ''
     }
   }
 
-  if (!user) return <div className="p-10 text-center">Memuat...</div>
+  // =====================================================
+  // TAMPILAN LOADING
+  // =====================================================
+  if (loading || !user) {
+    return (
+      <div className="p-10 text-center text-black">
+        Memuat obrolan...
+      </div>
+    )
+  }
 
+  // =====================================================
+  // TAMPILAN CHAT
+  // =====================================================
   return (
     <div className="flex flex-col h-screen bg-gray-50 text-black">
+
+      {/* HEADER */}
       <div className="bg-white p-4 shadow-sm flex items-center gap-4 border-b">
-        <button 
-          onClick={() => { router.push('/'); router.refresh(); }} 
+
+        <button
+          onClick={() => {
+            router.push('/')
+            router.refresh()
+          }}
           className="text-blue-600 font-bold hover:underline"
         >
           ← Kembali
         </button>
-        <h1 className="font-bold text-lg">Obrolan Pesanan</h1>
+
+        <h1 className="font-bold text-lg">
+          Obrolan Pesanan
+        </h1>
+
       </div>
 
+      {/* DAFTAR PESAN */}
       <div className="flex-grow overflow-y-auto p-4 space-y-4">
-        {messages.length === 0 && <p className="text-center text-gray-400 text-sm mt-10">Belum ada pesan. Mulai obrolan!</p>}
-        
-        {messages.map((msg, index) => {
+
+        {messages.length === 0 && (
+          <p className="text-center text-gray-400 text-sm mt-10">
+            Belum ada pesan. Mulai obrolan!
+          </p>
+        )}
+
+        {messages.map(msg => {
           const isMine = msg.sender_id === user.id
+
           return (
-            <div key={msg.id || index} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[70%] p-3 rounded-2xl ${isMine ? 'bg-blue-600 text-white rounded-tr-none' : 'bg-white border rounded-tl-none'}`}>
+            <div
+              key={msg.id}
+              className={`flex ${
+                isMine ? 'justify-end' : 'justify-start'
+              }`}
+            >
+
+              <div
+                className={`max-w-[70%] p-3 rounded-2xl ${
+                  isMine
+                    ? 'bg-blue-600 text-white rounded-tr-none'
+                    : 'bg-white border rounded-tl-none'
+                }`}
+              >
+
                 {msg.foto_url && (
-                  <img src={msg.foto_url} alt="Lampiran" className="max-w-full rounded-lg mb-2" />
+                  <img
+                    src={msg.foto_url}
+                    alt="Lampiran"
+                    className="max-w-full rounded-lg mb-2"
+                  />
                 )}
-                {msg.pesan && <p className="text-sm">{msg.pesan}</p>}
-                
-                {/* BAGIAN JAM & CENTANG */}
-                <div className={`flex items-center justify-end gap-1 mt-1 ${isMine ? 'text-blue-200' : 'text-gray-400'}`}>
+
+                {msg.pesan && (
+                  <p className="text-sm whitespace-pre-wrap break-words">
+                    {msg.pesan}
+                  </p>
+                )}
+
+                {/* JAM DAN STATUS CENTANG */}
+                <div
+                  className={`flex items-center justify-end gap-1 mt-1 ${
+                    isMine ? 'text-blue-200' : 'text-gray-400'
+                  }`}
+                >
+
                   <span className="text-[10px]">
-                    {new Date(msg.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                    {new Date(msg.created_at).toLocaleTimeString(
+                      'id-ID',
+                      {
+                        hour: '2-digit',
+                        minute: '2-digit'
+                      }
+                    )}
                   </span>
-                  
-                  {/* Tampilkan Centang HANYA untuk pesan kita sendiri */}
+
                   {isMine && (
                     msg.is_read ? (
-                      // Centang Dua Biru (Sudah Dibaca)
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3 text-blue-300">
-                        <path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>
+
+                      // CENTANG DUA
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="w-3 h-3 text-blue-300"
+                      >
+                        <path d="M18 6 7 17l-5-5" />
+                        <path d="m22 10-7.5 7.5L13 16" />
                       </svg>
+
                     ) : (
-                      // Centang Satu (Terkirim)
-                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3">
-                        <path d="M20 6 9 17l-5-5"/>
+
+                      // CENTANG SATU
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="w-3 h-3"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
                       </svg>
+
                     )
                   )}
+
                 </div>
+
               </div>
+
             </div>
           )
         })}
+
         <div ref={bottomRef} />
+
       </div>
 
+      {/* INPUT PESAN */}
       <div className="bg-white p-3 border-t flex items-center gap-2">
+
+        {/* TOMBOL FOTO */}
         <label className="cursor-pointer bg-gray-100 p-2 rounded-full hover:bg-gray-200">
+
           {uploading ? '⏳' : '📷'}
-          <input type="file" accept="image/*" className="hidden" onChange={handleUploadImage} disabled={uploading} />
-        </label>
-        
-        <form onSubmit={handleSendMessage} className="flex-grow flex gap-2">
-          <input 
-            type="text" 
-            value={newMessage} 
-            onChange={(e) => setNewMessage(e.target.value)} 
-            placeholder="Ketik pesan..." 
-            className="flex-grow border p-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-200"
+
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={handleUploadImage}
+            disabled={uploading}
           />
-          <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-xl font-bold">Kirim</button>
+
+        </label>
+
+        {/* FORM KIRIM PESAN */}
+        <form
+          onSubmit={handleSendMessage}
+          className="flex-grow flex gap-2"
+        >
+
+          <input
+            type="text"
+            value={newMessage}
+            onChange={e => setNewMessage(e.target.value)}
+            placeholder="Ketik pesan..."
+            disabled={sending}
+            className="flex-grow min-w-0 border p-3 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-200"
+          />
+
+          <button
+            type="submit"
+            disabled={!newMessage.trim() || sending}
+            className="bg-blue-600 text-white px-4 py-2 rounded-xl font-bold disabled:bg-gray-400"
+          >
+            {sending ? '...' : 'Kirim'}
+          </button>
+
         </form>
+
       </div>
+
     </div>
   )
 }
 
 export default function ChatRoom() {
   return (
-    <Suspense fallback={<div className="p-10 text-center">Memuat obrolan...</div>}>
+    <Suspense
+      fallback={
+        <div className="p-10 text-center">
+          Memuat obrolan...
+        </div>
+      }
+    >
       <ChatRoomContent />
     </Suspense>
   )
