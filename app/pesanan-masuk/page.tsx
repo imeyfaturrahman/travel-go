@@ -544,10 +544,11 @@ export default function PesananMasuk() {
     }
 
     const { data: bookingsData, error } = await supabase
-      .from('bookings')
-      .select('*')
-      .eq('driver_id', session.user.id)
-      .order('created_at', { ascending: false })
+  .from('bookings')
+  .select('*')
+  .eq('driver_id', session.user.id)
+  .eq('payment_status', 'paid_off')
+  .order('created_at', { ascending: false })
 
     if (error) {
       console.error('Gagal mengambil booking:', error.message)
