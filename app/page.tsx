@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from './supabase'
 import { useRouter } from 'next/navigation'
+import GoogleTranslate from './GoogleTranslate'
 import WhatsAppButton from './components/WhatsAppButton'
 
 export default function Home() {
@@ -134,6 +135,9 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 text-black p-6 md:p-10">
+
+      {/* GOOGLE TRANSLATE KHUSUS DASHBOARD */}
+      <GoogleTranslate />
 
       <div className="max-w-3xl mx-auto">
 

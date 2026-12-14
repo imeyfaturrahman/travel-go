@@ -1,5 +1,4 @@
 
-import GoogleTranslate from './GoogleTranslate'
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -31,9 +30,6 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
 
-        {/* Google Translate */}
-        <GoogleTranslate />
-
         {/* Konten halaman */}
         <main className="flex-1">
           {children}
@@ -47,7 +43,7 @@ export default function RootLayout({
           </p>
 
           <p className="mt-1 text-xs text-gray-400">
-            Website Travel & Driver Booking
+            Website Travel & Booking
           </p>
         </footer>
 
