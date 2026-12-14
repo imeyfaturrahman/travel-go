@@ -482,9 +482,9 @@ function BayarDPContent() {
 
           <p className="text-xs text-red-500 mt-3 font-medium">
             *Pastikan nominal transfer sesuai dengan Total DP di atas.
-            HATI-HATI TRANSAKSI DI LUAR WEBSITE. RISIKO DITANGGUNG CUSTOMER.
-            JIKA DRIVER MEMBATALKAN, MAKA DP/BIAYA YANG DITRANSFER AKAN
-            DIKEMBALIKAN OLEH ADMIN.
+            HATI-HATI DENGAN PENIPUAN! Jangan transfer ke rekening selain yang tercantum di atas.
+            JIKA DRIVER MEMBATALKAN, MAKA CUSTAMER CHAT ADMIN DI ICON WHATSAPP DASHBOARD UNTUK DP/BIAYA YANG DITRANSFER AKAN
+            DIKEMBALIKAN 1x24 JAM.
           </p>
 
         </div>
