@@ -118,13 +118,13 @@ function calculateDistance(
 }
 
 function buildGoogleMapsNavUrl(
-  origin: { latitude: number; longitude: number },
+  origin: { lat: number; lng: number },
   dest: { lat: number; lng: number },
   waypoints?: RoutePoint[]
 ) {
   const params = new URLSearchParams({
     api: '1',
-    origin: `${origin.latitude},${origin.longitude}`,
+    origin: `${origin.lat},${origin.lng}`,
     destination: `${dest.lat},${dest.lng}`,
     travelmode: 'driving'
   })
@@ -734,16 +734,13 @@ function LacakPesananContent() {
       return buildGoogleMapsNavUrl(driverLoc, remainingDestinations[0])
     }
 
-    // PASTIKAN:
-    // origin      = Tujuan 1 -> tampil sebagai A
-    // waypoints   = Tujuan 2 -> tampil sebagai B
-    // destination = Tujuan 3 -> tampil sebagai C
+    // Tujuan 1 -> A (origin), Tujuan 2 -> B (waypoints[0]), Tujuan 3 -> C (destination)
     const first = remainingDestinations[0]
     const last = remainingDestinations[remainingDestinations.length - 1]
     const middle = remainingDestinations.slice(1, -1)
     return buildGoogleMapsNavUrl(first, last, middle)
   }, [driverLoc, tripStatus, pickup, remainingDestinations])
-  
+
   const mapCenter: [number, number] = driverLoc
     ? [driverLoc.lat, driverLoc.lng]
     : pickup
