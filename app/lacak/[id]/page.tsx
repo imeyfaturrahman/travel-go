@@ -112,36 +112,26 @@ function calculateDistance(
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
-function buildGoogleMapsUrl(
-  origin: RoutePoint,
-  dest: RoutePoint,
+function buildGoogleMapsNavUrl(
+  origin: { latitude: number; longitude: number },
+  dest: { lat: number; lng: number },
   waypoints?: RoutePoint[]
 ) {
   const params = new URLSearchParams({
     api: '1',
-    origin: `${origin.lat},${origin.lng}`,
+    origin: `${origin.latitude},${origin.longitude}`,
     destination: `${dest.lat},${dest.lng}`,
     travelmode: 'driving'
   })
-  if (waypoints && waypoints.length > 0) {
-    params.set('waypoints', waypoints.map((w) => `${w.lat},${w.lng}`).join('|'))
-  }
-  return `https://www.google.com/maps/dir/?${params.toString()}`
-}
 
-function buildAlphabeticalDestinationsMapsUrl(
-  destinations: RoutePoint[],
-  fallbackOrigin?: RoutePoint | null
-) {
-  if (destinations.length === 0) return null
-  if (destinations.length === 1) {
-    const origin = fallbackOrigin || destinations[0]
-    return buildGoogleMapsUrl(origin, destinations[0])
+  if (waypoints && waypoints.length > 0) {
+    params.set(
+      'waypoints',
+      waypoints.map((w) => `${w.lat},${w.lng}`).join('|')
+    )
   }
-  const first = destinations[0]
-  const last = destinations[destinations.length - 1]
-  const middle = destinations.slice(1, -1)
-  return buildGoogleMapsUrl(first, last, middle)
+
+  return `https://www.google.com/maps/dir/?${params.toString()}`
 }
 
 function escapeHtml(value: string) {
@@ -720,12 +710,18 @@ function LacakPesananContent() {
   }, [pickup, destinations])
 
   const gmapsUrl = useMemo(() => {
+    if (!driverLoc || !pickup) return null
+    const origin = { latitude: driverLoc.lat, longitude: driverLoc.lng }
     if (tripStatus === 'menuju_jemput') {
-      if (!driverLoc || !pickup) return null
-      return buildGoogleMapsUrl(driverLoc, pickup)
+      return buildGoogleMapsNavUrl(origin, pickup)
     }
-    return buildAlphabeticalDestinationsMapsUrl(remainingDestinations, driverLoc)
-  }, [driverLoc, tripStatus, pickup, remainingDestinations])
+    if (!currentTargetDest) return null
+    return buildGoogleMapsNavUrl(
+      origin,
+      currentTargetDest,
+      destinations.slice(activeDestIndex + 1)
+    )
+  }, [driverLoc, tripStatus, pickup, currentTargetDest, destinations, activeDestIndex])
 
   const mapCenter: [number, number] = driverLoc
     ? [driverLoc.lat, driverLoc.lng]
@@ -788,7 +784,7 @@ function LacakPesananContent() {
               rel="noopener noreferrer"
               className="mt-2 inline-block w-full text-center bg-blue-600 text-white text-xs font-semibold py-2 rounded-lg"
             >
-              Buka Rute di Google Maps
+              Buka Google Maps
             </a>
           )}
         </div>
