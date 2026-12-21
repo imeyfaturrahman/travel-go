@@ -96,6 +96,21 @@ function buildGoogleMapsUrl(
   return `https://www.google.com/maps/dir/?${params.toString()}`
 }
 
+function buildAlphabeticalDestinationsMapsUrl(
+  destinations: RoutePoint[],
+  fallbackOrigin?: RoutePoint | null
+) {
+  if (destinations.length === 0) return null
+  if (destinations.length === 1) {
+    const origin = fallbackOrigin || destinations[0]
+    return buildGoogleMapsUrl(origin, destinations[0])
+  }
+  const first = destinations[0]
+  const last = destinations[destinations.length - 1]
+  const middle = destinations.slice(1, -1)
+  return buildGoogleMapsUrl(first, last, middle)
+}
+
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => {
     const entities: Record<string, string> = {
@@ -152,33 +167,26 @@ function LocationIconMarker({
   return <Marker position={position} icon={locationIcon} />
 }
 
-function DriverPhotoMarker({
+function DriverCarMarker({
   position,
   avatarUrl
 }: {
   position: [number, number]
-  avatarUrl: string | null
+  avatarUrl?: string | null
 }) {
   const driverIcon = useMemo(() => {
     const L = require('leaflet')
-    const safeUrl = avatarUrl ? escapeHtml(avatarUrl) : ''
+    const safeTitle = avatarUrl ? escapeHtml(avatarUrl) : ''
 
-    const html = safeUrl
-      ? `
-        <div style="width:54px;height:54px;border-radius:50%;border:4px solid white;box-shadow:0 2px 10px rgba(0,0,0,.45);background:#e5e7eb;overflow:hidden;position:relative;">
-          <img src="${safeUrl}" alt="Foto Driver" style="width:100%;height:100%;object-fit:cover;border-radius:50%;" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
-          <div style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;background:#2563eb;color:white;font-size:25px;">👤</div>
-        </div>
-      `
-      : `
-        <div style="width:54px;height:54px;border-radius:50%;border:4px solid white;box-shadow:0 2px 10px rgba(0,0,0,.45);background:#2563eb;display:flex;align-items:center;justify-content:center;color:white;font-size:25px;">👤</div>
-      `
+    const html = `
+      <div title="${safeTitle}" style="width:50px;height:50px;border-radius:50%;border:3px solid white;box-shadow:0 2px 10px rgba(0,0,0,.45);background:#2563eb;display:flex;align-items:center;justify-content:center;color:white;font-size:26px;">🚗</div>
+    `
 
     return L.divIcon({
       html,
       className: '',
-      iconSize: [54, 54],
-      iconAnchor: [27, 27]
+      iconSize: [50, 50],
+      iconAnchor: [25, 25]
     })
   }, [avatarUrl])
 
@@ -474,13 +482,11 @@ function LacakPesananContent() {
   }, [pickup, destinations])
 
   const gmapsUrl = useMemo(() => {
-    if (!driverLoc) return null
     if (tripStatus === 'menuju_jemput') {
-      if (!pickup) return null
+      if (!driverLoc || !pickup) return null
       return buildGoogleMapsUrl(driverLoc, pickup)
     }
-    if (destinations.length === 0) return null
-    return buildGoogleMapsUrl(driverLoc, destinations[0], destinations.slice(1))
+    return buildAlphabeticalDestinationsMapsUrl(destinations, driverLoc)
   }, [driverLoc, tripStatus, pickup, destinations])
 
   const mapCenter: [number, number] = driverLoc
@@ -516,7 +522,7 @@ function LacakPesananContent() {
             />
           ) : (
             <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center text-xl">
-              👤
+              🚗
             </div>
           )}
           <div>
@@ -621,10 +627,7 @@ function LacakPesananContent() {
 
           {driverLoc && (
             <>
-              <DriverPhotoMarker
-                position={[driverLoc.lat, driverLoc.lng]}
-                avatarUrl={driverPhoto}
-              />
+              <DriverCarMarker position={[driverLoc.lat, driverLoc.lng]} avatarUrl={driverPhoto} />
               <FollowDriver driverLoc={driverLoc} />
             </>
           )}
