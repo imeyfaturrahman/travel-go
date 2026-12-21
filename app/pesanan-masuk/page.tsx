@@ -966,9 +966,11 @@ export default function PesananMasuk() {
       setTracking(booking.id)
 
       setLocationMessage(
-        destinations.length > 0
-          ? `GPS aktif. ${destinations.length} titik tujuan Customer berhasil dimuat.`
-          : 'GPS aktif. Rute menuju penjemputan ditampilkan. Koordinat tujuan belum tersedia.'
+        normalizedBooking.trip_status === 'sudah_jemput'
+          ? `GPS aktif. Navigasi menuju tempat tujuan (${destinations.length} titik).`
+          : destinations.length > 0
+            ? `GPS aktif. ${destinations.length} titik tujuan Customer berhasil dimuat.`
+            : 'GPS aktif. Rute menuju penjemputan ditampilkan. Koordinat tujuan belum tersedia.'
       )
 
       const id = navigator.geolocation.watchPosition(
@@ -1062,7 +1064,7 @@ export default function PesananMasuk() {
   }
 
   // ======================================================
-  // KONFIRMASI SUDAH JEMPUT -> PINDAH KE TUJUAN
+  // KONFIRMASI SUDAH JEMPUT -> PINDAH NAVIGASI KE TUJUAN
   // ======================================================
 
   const handleConfirmPickup = async (booking: any) => {
@@ -1083,10 +1085,15 @@ export default function PesananMasuk() {
     }
 
     const updated = { ...booking, ...data, trip_status: 'sudah_jemput' }
-    setBookings((prev) => prev.map((b) => (b.id === booking.id ? updated : b)))
+    setBookings((prev) =>
+      prev.map((b) => (b.id === booking.id ? updated : b))
+    )
+
     if (activeTrip?.id === booking.id) {
       setActiveTrip(updated)
-      setLocationMessage('Customer sudah dijemput. Navigasi dialihkan ke tempat tujuan.')
+      setLocationMessage(
+        'Customer sudah dijemput. Navigasi dialihkan ke tempat tujuan.'
+      )
     }
 
     const dests = parseDestinationCoords(updated.tujuan_coords)
@@ -1120,7 +1127,9 @@ export default function PesananMasuk() {
       alert(`Gagal update: ${error.message}`)
     } else {
       alert(`Pesanan berhasil di-${newStatus}!`)
-      if (newStatus === 'selesai' && activeTrip?.id === id) stopTracking()
+      if (newStatus === 'selesai' && activeTrip?.id === id) {
+        stopTracking()
+      }
       fetchBookings()
     }
   }
@@ -1179,14 +1188,20 @@ export default function PesananMasuk() {
   const activeNavUrl =
     lastLocation && validPickup
       ? activeTripStatus === 'menuju_jemput'
-        ? buildGoogleMapsNavUrl(lastLocation, { lat: pickupLat, lng: pickupLng })
+        ? buildGoogleMapsNavUrl(lastLocation, {
+            lat: pickupLat,
+            lng: pickupLng
+          })
         : validDestinations
           ? buildGoogleMapsNavUrl(
               lastLocation,
               destinationPoints[0],
               destinationPoints.slice(1)
             )
-          : buildGoogleMapsNavUrl(lastLocation, { lat: pickupLat, lng: pickupLng })
+          : buildGoogleMapsNavUrl(lastLocation, {
+              lat: pickupLat,
+              lng: pickupLng
+            })
       : null
 
   // ======================================================
@@ -1251,7 +1266,7 @@ export default function PesananMasuk() {
                 <p className="text-sm text-blue-100 mt-1">
                   {activeTripStatus === 'menuju_jemput'
                     ? 'Peta menampilkan rute Driver menuju Customer dan rute Customer melalui semua titik tujuan secara berurutan.'
-                    : 'Customer sudah dijemput. Navigasi aktif menuju titik tujuan.'}
+                    : 'Customer sudah dijemput. Navigasi aktif dialihkan menuju titik tujuan.'}
                 </p>
               </div>
 
@@ -1273,16 +1288,11 @@ export default function PesananMasuk() {
                     disabled={updatingTrip}
                     className="bg-green-500 hover:bg-green-600 text-white font-semibold text-sm px-3 py-2 rounded-lg disabled:opacity-50"
                   >
-                    {updatingTrip ? 'Menyimpan...' : 'Konfirmasi Sudah Jemput'}
+                    {updatingTrip
+                      ? 'Menyimpan...'
+                      : 'Konfirmasi Sudah Jemput'}
                   </button>
                 )}
-
-                <button
-                  onClick={stopTracking}
-                  className="bg-red-600 hover:bg-red-700 text-white font-semibold text-sm px-3 py-2 rounded-lg"
-                >
-                  Stop GPS
-                </button>
               </div>
             </div>
 
@@ -1375,101 +1385,383 @@ export default function PesananMasuk() {
                       />
                     </MapContainer>
                   ) : (
-                    <div className="p-8 text-center text-sm text-gray-500">
-                      Memuat peta...
+                    <div className="h-[430px] flex items-center justify-center text-gray-500">
+                      Memuat peta Leaflet...
                     </div>
+                  )}
+
+                </div>
+
+                {/* KETERANGAN PETA */}
+                <div className="p-4 bg-gray-50 text-sm">
+
+                  <p className="font-bold mb-3">
+                    Keterangan Peta
+                  </p>
+
+                  <div className="flex flex-wrap gap-4 mb-4">
+                    <span className="flex items-center gap-1">
+                      🚗 Posisi Driver
+                    </span>
+
+                    <span className="flex items-center gap-1">
+                      📍 Penjemputan Customer
+                    </span>
+
+                    <span className="flex items-center gap-1">
+                      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-green-600 text-white text-xs font-bold">
+                        1
+                      </span>
+                      Titik tujuan bernomor
+                    </span>
+                  </div>
+
+                  <div className="border-t pt-3">
+                    <p className="font-bold text-blue-700">
+                      Rute 1: Driver menuju penjemputan / tujuan aktif
+                    </p>
+
+                    <p className="text-gray-600 mt-1">
+                      {activeTripStatus === 'menuju_jemput'
+                        ? 'Garis biru menunjukkan jalur dari posisi GPS Driver menuju lokasi penjemputan Customer.'
+                        : 'Garis hijau solid menunjukkan jalur navigasi aktif Driver menuju titik tujuan.'}
+                    </p>
+
+                    <p className="font-bold text-green-700 mt-3">
+                      Rute 2: Penjemputan menuju semua tujuan
+                    </p>
+
+                    {validDestinations ? (
+                      <div className="text-gray-600 mt-1">
+                        <p className="mb-2">
+                          Titik penjemputan:
+                          {' '}
+                          {pickupLat.toFixed(6)}, {pickupLng.toFixed(6)}
+                        </p>
+
+                        <div className="space-y-2">
+                          {destinationPoints.map((point) => (
+                            <div
+                              key={point.urutan}
+                              className="flex items-start gap-2"
+                            >
+                              <span className="inline-flex flex-shrink-0 items-center justify-center w-6 h-6 rounded-full bg-green-600 text-white text-xs font-bold">
+                                {point.urutan}
+                              </span>
+
+                              <div>
+                                <p className="font-semibold text-gray-800">
+                                  {point.nama ||
+                                    `Tujuan ${point.urutan}`}
+                                </p>
+
+                                <p className="text-xs text-gray-500">
+                                  {point.lat.toFixed(6)},{' '}
+                                  {point.lng.toFixed(6)}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <p className="mt-3">
+                          Garis hijau putus-putus menunjukkan
+                          rute dari penjemputan menuju setiap tujuan
+                          sesuai nomor urutnya.
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-orange-600 mt-1">
+                        Koordinat tujuan belum tersedia pada pesanan ini.
+                        Rute Driver menuju penjemputan tetap dapat digunakan.
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-green-700 font-medium mt-3">
+                    ● Posisi Driver diperbarui otomatis melalui GPS.
+                  </p>
+
+                  {!routingReady && (
+                    <p className="text-orange-600 mt-2">
+                      Plugin rute belum tersedia. Peta dan marker
+                      tetap dapat digunakan, tetapi garis rute otomatis
+                      belum ditampilkan.
+                    </p>
                   )}
 
                 </div>
               </>
             ) : (
-              <div className="p-6 text-sm text-red-600">
-                Koordinat penjemputan atau GPS driver belum tersedia.
+              <div className="p-5 text-sm text-red-600">
+                {!validPickup
+                  ? 'Koordinat lokasi jemput Customer tidak valid.'
+                  : 'Posisi GPS Driver belum tersedia. Pastikan GPS aktif dan lokasi berhasil disimpan.'}
               </div>
             )}
+
+            {/* AKHIRI PERJALANAN */}
+            <div className="p-4 border-t">
+              <button
+                onClick={stopTracking}
+                className="w-full bg-red-600 text-white px-4 py-3 rounded-lg font-bold hover:bg-red-700"
+              >
+                ⏹️ Akhiri Perjalanan
+              </button>
+            </div>
+
           </div>
         )}
 
         {/* DAFTAR PESANAN */}
-        <div className="space-y-4">
-          {bookings.length === 0 ? (
-            <div className="bg-white rounded-xl p-8 text-center text-gray-500">
-              Belum ada pesanan lunas yang masuk.
-            </div>
-          ) : (
-            bookings.map((booking) => {
-              const tripStatus = normalizeTripStatus(booking)
+        {bookings.length === 0 ? (
+          <div className="bg-white p-8 rounded-lg shadow text-center text-gray-500">
+            Belum ada pesanan masuk.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4">
+
+            {bookings.map((b) => {
+              const bookingDestinations =
+                parseDestinationCoords(b.tujuan_coords)
+              const tripStatus = normalizeTripStatus(b)
 
               return (
                 <div
-                  key={booking.id}
-                  className="bg-white rounded-xl p-5 shadow-sm border border-gray-200 space-y-3"
+                  key={b.id}
+                  className="bg-white p-6 rounded-lg shadow-md border-l-4 border-blue-500 flex flex-col md:flex-row justify-between items-center gap-4"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs text-gray-500">
-                        {booking.tanggal_mulai} • {booking.jam_jemput}
-                      </p>
-                      <h3 className="font-bold text-base">
-                        {booking.lokasi_jemput || 'Titik Jemput'} →{' '}
-                        {booking.tujuan || 'Tujuan'}
-                      </h3>
+                  <div className="w-full">
+
+                    <p className="text-sm text-gray-500 mb-1">
+                      Tujuan:{' '}
+                      <span className="font-bold text-black">
+                        {b.tujuan}
+                      </span>
+                    </p>
+
+                    <p className="text-sm text-gray-500 mb-1">
+                      Tanggal:{' '}
+                      {new Date(
+                        b.tanggal_mulai
+                      ).toLocaleDateString('id-ID')}
+                      {' '}({b.durasi_hari} hari)
+                    </p>
+
+                    {/* STATUS DAN DAFTAR KOORDINAT TUJUAN */}
+                    <div className="mt-2 text-xs">
+                      {bookingDestinations.length > 0 ? (
+                        <div className="text-green-700 font-medium">
+                          <p>
+                            ✓ {bookingDestinations.length} titik tujuan tersedia
+                          </p>
+
+                          <div className="mt-2 space-y-1">
+                            {bookingDestinations.map((point) => (
+                              <p key={point.urutan}>
+                                Tujuan {point.urutan}:{' '}
+                                {point.nama || 'Nama tujuan tidak tersedia'}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-orange-600 font-medium">
+                          ⚠ Koordinat tujuan belum tersedia
+                        </span>
+                      )}
                     </div>
 
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">
-                      {tripStatus === 'menuju_jemput'
-                        ? 'Menuju Jemput'
-                        : tripStatus === 'sudah_jemput'
-                          ? 'Sudah Jemput (Menuju Tujuan)'
-                          : 'Selesai'}
-                    </span>
+                    {/* RINCIAN PENDAPATAN */}
+                    <div className="mt-2 bg-gray-50 p-3 rounded-lg border border-gray-200">
+
+                      <div className="flex justify-between items-center text-sm">
+                        <span className="text-gray-600">
+                          Total Harga:
+                        </span>
+
+                        <span className="font-bold text-gray-800">
+                          {formatCurrency(b.total_harga)}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-sm text-red-500">
+                        <span>Biaya Admin (App):</span>
+
+                        <span className="font-bold">
+                          - {formatCurrency(getAdminFee())}
+                        </span>
+                      </div>
+
+                      <div className="flex justify-between items-center text-sm border-t pt-1 mt-1">
+                        <span className="font-bold text-gray-800">
+                          Pendapatan Bersih:
+                        </span>
+
+                        <span className="font-bold text-green-600">
+                          {formatCurrency(
+                            Number(b.total_harga || 0) -
+                              getAdminFee()
+                          )}
+                        </span>
+                      </div>
+
+                    </div>
+
+                    {/* STATUS PEMBAYARAN */}
+                    <div className="mt-2">
+
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs text-gray-500">
+                          Pembayaran:
+                        </span>
+
+                        {b.payment_status === 'paid_off' ? (
+                          <span className="bg-green-100 text-green-700 text-xs font-bold px-2 py-1 rounded">
+                            ✅ Lunas DP
+                          </span>
+                        ) : b.payment_status === 'dp_paid' ? (
+                          <span className="bg-blue-100 text-blue-700 text-xs font-bold px-2 py-1 rounded">
+                            ⏳ Menunggu Verifikasi Admin
+                          </span>
+                        ) : (
+                          <span className="bg-red-100 text-red-700 text-xs font-bold px-2 py-1 rounded">
+                            ❌ Belum Bayar DP
+                          </span>
+                        )}
+                      </div>
+
+                      {/* SISA TAGIHAN */}
+                      {b.dp_amount > 0 && (
+                        <div className="bg-orange-50 border border-orange-200 p-2 rounded text-sm">
+                          <span className="text-orange-800 font-medium">
+                            💵 Sisa yang harus ditagih ke Customer:{' '}
+                          </span>
+
+                          <span className="font-bold text-orange-600">
+                            {formatCurrency(
+                              b.remaining_amount
+                            )}
+                          </span>
+                        </div>
+                      )}
+
+                    </div>
+
+                    {/* STATUS PESANAN */}
+                    <p className="text-sm mt-2">
+                      Status Pesanan:
+
+                      <span
+                        className={`ml-2 px-2 py-1 rounded text-xs font-bold uppercase ${
+                          b.status === 'pending'
+                            ? 'bg-yellow-100 text-yellow-700'
+                            : b.status === 'diterima'
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {b.status}
+                      </span>
+
+                      {b.status === 'diterima' && (
+                        <span className="ml-2 px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-700">
+                          {tripStatus === 'menuju_jemput'
+                            ? 'Menuju Jemput'
+                            : tripStatus === 'sudah_jemput'
+                              ? 'Sudah Jemput'
+                              : 'Selesai'}
+                        </span>
+                      )}
+                    </p>
+
                   </div>
 
-                  <p className="text-sm text-gray-700">
-                    Total: <strong>{formatCurrency(booking.total_harga)}</strong> •
-                    Biaya Admin: <strong>{formatCurrency(getAdminFee())}</strong> •
-                    Status booking: <strong>{booking.status}</strong>
-                  </p>
+                  {/* TOMBOL AKSI */}
+                  <div className="flex flex-col md:flex-row flex-wrap gap-2 w-full md:w-auto mt-4 md:mt-0">
 
-                  <div className="flex flex-wrap gap-2 pt-2">
+                    {/* CHAT */}
                     <button
-                      onClick={() => startTracking(booking)}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-sm px-4 py-2 rounded-lg"
+                      onClick={() =>
+                        router.push(`/chat/${b.id}`)
+                      }
+                      className="relative bg-blue-100 text-blue-700 px-4 py-2 rounded font-bold hover:bg-blue-200 flex items-center justify-center gap-1"
                     >
-                      {tracking === booking.id ? 'GPS Aktif' : 'Mulai Navigasi'}
+                      💬 Chat
+
+                      {b.unread_count > 0 && (
+                        <span className="bg-red-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full ml-1">
+                          {b.unread_count}
+                        </span>
+                      )}
                     </button>
 
-                    {tripStatus === 'menuju_jemput' && (
-                      <button
-                        onClick={() => handleConfirmPickup(booking)}
-                        disabled={updatingTrip}
-                        className="bg-green-600 hover:bg-green-700 text-white text-sm px-4 py-2 rounded-lg disabled:opacity-50"
-                      >
-                        Konfirmasi Sudah Jemput
-                      </button>
+                    {/* TERIMA / TOLAK */}
+                    {b.status === 'pending' && (
+                      <>
+                        <button
+                          onClick={() =>
+                            updateStatus(b.id, 'diterima')
+                          }
+                          className="flex-1 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
+                        >
+                          Terima
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            updateStatus(b.id, 'ditolak')
+                          }
+                          className="flex-1 bg-red-600 text-white px-4 py-2 rounded hover:bg-red-700"
+                        >
+                          Tolak
+                        </button>
+                      </>
                     )}
 
-                    {booking.status !== 'selesai' && (
-                      <button
-                        onClick={() => updateStatus(booking.id, 'selesai')}
-                        className="bg-slate-800 hover:bg-slate-900 text-white text-sm px-4 py-2 rounded-lg"
-                      >
-                        Selesaikan
-                      </button>
+                    {/* PELACAKAN GPS & KONFIRMASI JEMPUT */}
+                    {b.status === 'diterima' && (
+                      <div className="w-full md:w-auto flex flex-col gap-2">
+
+                        {tracking === b.id ? (
+                          <button
+                            onClick={stopTracking}
+                            className="w-full bg-red-600 text-white px-4 py-2 rounded font-bold hover:bg-red-700"
+                          >
+                            ⏹️ Akhiri Perjalanan
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => startTracking(b)}
+                            disabled={tracking !== null}
+                            className="w-full bg-green-600 text-white px-4 py-2 rounded font-bold hover:bg-green-700 disabled:bg-gray-400"
+                          >
+                            ▶️ Mulai Perjalanan
+                          </button>
+                        )}
+
+                        {tripStatus === 'menuju_jemput' && (
+                          <button
+                            onClick={() => handleConfirmPickup(b)}
+                            disabled={updatingTrip}
+                            className="w-full bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            {updatingTrip
+                              ? 'Menyimpan...'
+                              : '✓ Konfirmasi Sudah Jemput'}
+                          </button>
+                        )}
+
+                      </div>
                     )}
 
-                    <button
-                      onClick={() => router.push(`/chat/${booking.id}`)}
-                      className="border border-gray-300 text-sm px-4 py-2 rounded-lg hover:bg-gray-50"
-                    >
-                      Chat {booking.unread_count > 0 ? `(${booking.unread_count})` : ''}
-                    </button>
                   </div>
                 </div>
               )
-            })
-          )}
-        </div>
+            })}
+
+          </div>
+        )}
 
       </div>
     </div>
