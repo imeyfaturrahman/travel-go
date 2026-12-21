@@ -14,9 +14,21 @@ function normalizeTripStatus(booking: any): TripStatus {
   return 'menuju_jemput'
 }
 
-function getTripStatusLabel(status: TripStatus) {
+function getCurrentDestIndex(booking: any, totalDestinations: number): number {
+  if (totalDestinations <= 0) return 0
+  const raw = Number(booking?.current_destination_index ?? 0)
+  if (!Number.isFinite(raw) || raw < 0) return 0
+  return Math.min(Math.floor(raw), totalDestinations - 1)
+}
+
+function getTripStatusLabel(status: TripStatus, destIndex?: number, totalDest?: number) {
   if (status === 'menuju_jemput') return '🚗 Driver Menuju Jemput'
-  if (status === 'sudah_jemput') return '🛣️ Sudah Jemput (Menuju Tujuan)'
+  if (status === 'sudah_jemput') {
+    if (typeof destIndex === 'number' && typeof totalDest === 'number' && totalDest > 0) {
+      return `🛣️ Sudah Jemput (Tujuan ${Math.min(destIndex + 1, totalDest)}/${totalDest})`
+    }
+    return '🛣️ Sudah Jemput (Menuju Tujuan)'
+  }
   return '🏁 Perjalanan Selesai'
 }
 
@@ -161,7 +173,7 @@ export default function PesananSaya() {
         .on(
           'postgres_changes',
           {
-            event: 'UPDATE',
+            event: '*',
             schema: 'public',
             table: 'bookings',
             filter: `customer_id=eq.${customerId}`
@@ -223,6 +235,12 @@ export default function PesananSaya() {
   const selectedDestinations = selectedBooking
     ? parseDestinationList(selectedBooking.tujuan_coords)
     : []
+  const selectedTripStatus = selectedBooking
+    ? normalizeTripStatus(selectedBooking)
+    : 'menuju_jemput'
+  const selectedDestIndex = selectedBooking
+    ? getCurrentDestIndex(selectedBooking, selectedDestinations.length)
+    : 0
 
   return (
     <div className="min-h-screen bg-gray-50 text-black p-6 md:p-10">
@@ -250,6 +268,7 @@ export default function PesananSaya() {
             {bookings.map((b) => {
               const tripStatus = normalizeTripStatus(b)
               const destList = parseDestinationList(b.tujuan_coords)
+              const destIdx = getCurrentDestIndex(b, destList.length)
 
               return (
                 <div
@@ -281,6 +300,9 @@ export default function PesananSaya() {
 
                     <p className="text-sm text-gray-600">
                       Jemput: <strong>{b.lokasi_jemput || '-'}</strong>
+                      {b.status === 'diterima' && tripStatus !== 'menuju_jemput' && (
+                        <span className="text-xs text-emerald-700 ml-2">✓ Sudah dijemput</span>
+                      )}
                     </p>
                     <p className="text-sm text-gray-600">
                       Tujuan: <strong>{b.tujuan}</strong>
@@ -314,7 +336,7 @@ export default function PesananSaya() {
                                 : 'bg-slate-200 text-slate-700'
                           }`}
                         >
-                          {getTripStatusLabel(tripStatus)}
+                          {getTripStatusLabel(tripStatus, destIdx, destList.length)}
                         </span>
                       )}
 
@@ -432,7 +454,11 @@ export default function PesananSaya() {
                       {selectedBooking.driver_profiles?.nama_lengkap}
                     </p>
                     <p className="text-xs font-semibold text-blue-700 mt-1">
-                      {getTripStatusLabel(normalizeTripStatus(selectedBooking))}
+                      {getTripStatusLabel(
+                        selectedTripStatus,
+                        selectedDestIndex,
+                        selectedDestinations.length
+                      )}
                     </p>
                   </div>
                 </div>
@@ -540,11 +566,28 @@ export default function PesananSaya() {
                     </p>
                     {selectedDestinations.length > 0 && (
                       <ul className="mt-2 space-y-1 text-xs text-gray-700">
-                        {selectedDestinations.map((d) => (
-                          <li key={d.urutan}>
-                            {d.urutan}. {d.nama}
-                          </li>
-                        ))}
+                        {selectedDestinations.map((d, idx) => {
+                          const isDone =
+                            selectedTripStatus === 'selesai' ||
+                            (selectedTripStatus === 'sudah_jemput' && idx < selectedDestIndex)
+                          const isCurrent =
+                            selectedTripStatus === 'sudah_jemput' && idx === selectedDestIndex
+                          return (
+                            <li
+                              key={d.urutan}
+                              className={
+                                isDone
+                                  ? 'line-through text-gray-400'
+                                  : isCurrent
+                                    ? 'font-bold text-emerald-700'
+                                    : ''
+                              }
+                            >
+                              {d.urutan}. {d.nama}{' '}
+                              {isDone ? '(Selesai)' : isCurrent ? '(Aktif)' : ''}
+                            </li>
+                          )
+                        })}
                       </ul>
                     )}
                   </div>

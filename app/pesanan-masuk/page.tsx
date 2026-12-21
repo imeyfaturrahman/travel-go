@@ -45,6 +45,13 @@ function normalizeTripStatus(booking: any): TripStatus {
   return 'menuju_jemput'
 }
 
+function getCurrentDestIndex(booking: any, totalDestinations: number): number {
+  if (totalDestinations <= 0) return 0
+  const raw = Number(booking?.current_destination_index ?? 0)
+  if (!Number.isFinite(raw) || raw < 0) return 0
+  return Math.min(Math.floor(raw), totalDestinations - 1)
+}
+
 function buildGoogleMapsNavUrl(
   origin: { latitude: number; longitude: number },
   dest: { lat: number; lng: number },
@@ -149,7 +156,7 @@ function calculateDistance(
 }
 
 // ======================================================
-// RUTE DRIVER MENUJU CUSTOMER / TUJUAN
+// RUTE DRIVER MENUJU CUSTOMER / TUJUAN AKTIF
 // GARIS BIRU (JEMPUT) / HIJAU (TUJUAN)
 // ======================================================
 
@@ -159,7 +166,8 @@ function DriverRouting({
   pickupLat,
   pickupLng,
   tripStatus = 'menuju_jemput',
-  destinations = []
+  destinations = [],
+  activeDestIndex = 0
 }: {
   driverLat: number
   driverLng: number
@@ -167,6 +175,7 @@ function DriverRouting({
   pickupLng: number
   tripStatus?: TripStatus
   destinations?: DestinationPoint[]
+  activeDestIndex?: number
 }) {
   const map = useMap()
   const routingRef = useRef<any>(null)
@@ -178,13 +187,17 @@ function DriverRouting({
 
   const lastRouteUpdateRef = useRef(0)
   const lastStatusRef = useRef<TripStatus>(tripStatus)
+  const lastDestIndexRef = useRef<number>(activeDestIndex)
 
-  const targets: Array<{ lat: number; lng: number }> =
-    tripStatus === 'sudah_jemput' && destinations.length > 0
-      ? destinations.map((d) => ({ lat: d.lat, lng: d.lng }))
-      : [{ lat: pickupLat, lng: pickupLng }]
+  const activeTarget: { lat: number; lng: number } =
+    tripStatus === 'sudah_jemput' && destinations[activeDestIndex]
+      ? {
+          lat: destinations[activeDestIndex].lat,
+          lng: destinations[activeDestIndex].lng
+        }
+      : { lat: pickupLat, lng: pickupLng }
 
-  const targetKey = targets.map((t) => `${t.lat},${t.lng}`).join(';')
+  const targetKey = `${tripStatus}:${activeDestIndex}:${activeTarget.lat},${activeTarget.lng}`
 
   useEffect(() => {
     const L = (window as any).L
@@ -198,7 +211,7 @@ function DriverRouting({
       const control = L.Routing.control({
         waypoints: [
           L.latLng(driverLat, driverLng),
-          ...targets.map((t) => L.latLng(t.lat, t.lng))
+          L.latLng(activeTarget.lat, activeTarget.lng)
         ],
         routeWhileDragging: false,
         addWaypoints: false,
@@ -227,6 +240,7 @@ function DriverRouting({
 
       lastRouteUpdateRef.current = Date.now()
       lastStatusRef.current = tripStatus
+      lastDestIndexRef.current = activeDestIndex
     } catch (error) {
       console.error('Gagal membuat rute Driver:', error)
     }
@@ -249,7 +263,9 @@ function DriverRouting({
       return
     }
 
-    const statusChanged = lastStatusRef.current !== tripStatus
+    const statusChanged =
+      lastStatusRef.current !== tripStatus ||
+      lastDestIndexRef.current !== activeDestIndex
 
     const distance = calculateDistance(
       lastRoutePointRef.current.latitude,
@@ -266,7 +282,7 @@ function DriverRouting({
 
         routingRef.current.setWaypoints([
           L.latLng(driverLat, driverLng),
-          ...targets.map((t) => L.latLng(t.lat, t.lng))
+          L.latLng(activeTarget.lat, activeTarget.lng)
         ])
 
         lastRoutePointRef.current = {
@@ -276,6 +292,7 @@ function DriverRouting({
 
         lastRouteUpdateRef.current = Date.now()
         lastStatusRef.current = tripStatus
+        lastDestIndexRef.current = activeDestIndex
       } catch (error) {
         console.error('Gagal memperbarui rute Driver:', error)
       }
@@ -293,11 +310,13 @@ function DriverRouting({
 function CustomerTripRouting({
   pickupLat,
   pickupLng,
-  destinations
+  destinations,
+  showPickup = true
 }: {
   pickupLat: number
   pickupLng: number
   destinations: DestinationPoint[]
+  showPickup?: boolean
 }) {
   const map = useMap()
   const routingRef = useRef<any>(null)
@@ -321,12 +340,20 @@ function CustomerTripRouting({
         (a, b) => a.urutan - b.urutan
       )
 
-      const waypoints = [
-        L.latLng(pickupLat, pickupLng),
-        ...orderedDestinations.map((point) =>
-          L.latLng(point.lat, point.lng)
-        )
-      ]
+      const waypoints = showPickup
+        ? [
+            L.latLng(pickupLat, pickupLng),
+            ...orderedDestinations.map((point) =>
+              L.latLng(point.lat, point.lng)
+            )
+          ]
+        : orderedDestinations.map((point) =>
+            L.latLng(point.lat, point.lng)
+          )
+
+      if (waypoints.length < 2) {
+        return
+      }
 
       const control = L.Routing.control({
         waypoints,
@@ -371,7 +398,7 @@ function CustomerTripRouting({
         routingRef.current = null
       }
     }
-  }, [map, pickupLat, pickupLng, destinationKey])
+  }, [map, pickupLat, pickupLng, destinationKey, showPickup])
 
   return null
 }
@@ -931,6 +958,7 @@ export default function PesananMasuk() {
       const destinations = parseDestinationCoords(
         booking.tujuan_coords
       )
+      const destIndex = getCurrentDestIndex(booking, destinations.length)
 
       if (destinations.length === 0) {
         console.warn(
@@ -959,15 +987,16 @@ export default function PesananMasuk() {
 
       const normalizedBooking = {
         ...booking,
-        trip_status: normalizeTripStatus(booking)
+        trip_status: normalizeTripStatus(booking),
+        current_destination_index: destIndex
       }
 
       setActiveTrip(normalizedBooking)
       setTracking(booking.id)
 
       setLocationMessage(
-        normalizedBooking.trip_status === 'sudah_jemput'
-          ? `GPS aktif. Navigasi menuju tempat tujuan (${destinations.length} titik).`
+        normalizedBooking.trip_status === 'sudah_jemput' && destinations[destIndex]
+          ? `GPS aktif. Navigasi ke Tujuan ${destIndex + 1} (${destinations[destIndex].nama || 'Lokasi Tujuan'}).`
           : destinations.length > 0
             ? `GPS aktif. ${destinations.length} titik tujuan Customer berhasil dimuat.`
             : 'GPS aktif. Rute menuju penjemputan ditampilkan. Koordinat tujuan belum tersedia.'
@@ -1064,27 +1093,37 @@ export default function PesananMasuk() {
   }
 
   // ======================================================
-  // KONFIRMASI SUDAH JEMPUT -> PINDAH NAVIGASI KE TUJUAN
+  // KONFIRMASI SUDAH JEMPUT -> PINDAH NAVIGASI KE TUJUAN 1
   // ======================================================
 
   const handleConfirmPickup = async (booking: any) => {
     setUpdatingTrip(true)
 
+    const patch: Record<string, any> = {
+      trip_status: 'sudah_jemput',
+      current_destination_index: 0
+    }
+
     const { data, error } = await supabase
       .from('bookings')
-      .update({ trip_status: 'sudah_jemput' })
+      .update(patch)
       .eq('id', booking.id)
       .select()
-      .single()
+      .maybeSingle()
 
     setUpdatingTrip(false)
 
-    if (error) {
+    if (error && !error.message.includes('current_destination_index')) {
       alert(`Gagal konfirmasi jemput: ${error.message}`)
       return
     }
 
-    const updated = { ...booking, ...data, trip_status: 'sudah_jemput' }
+    const updated = {
+      ...booking,
+      ...(data || {}),
+      trip_status: 'sudah_jemput',
+      current_destination_index: 0
+    }
     setBookings((prev) =>
       prev.map((b) => (b.id === booking.id ? updated : b))
     )
@@ -1092,7 +1131,7 @@ export default function PesananMasuk() {
     if (activeTrip?.id === booking.id) {
       setActiveTrip(updated)
       setLocationMessage(
-        'Customer sudah dijemput. Navigasi dialihkan ke tempat tujuan.'
+        'Customer sudah dijemput. Titik jemput dihapus, navigasi dialihkan ke Tujuan 1.'
       )
     }
 
@@ -1102,6 +1141,71 @@ export default function PesananMasuk() {
         lastLocation,
         dests[0],
         dests.slice(1)
+      )
+      window.open(gmapsUrl, '_blank', 'noopener,noreferrer')
+    }
+  }
+
+  // ======================================================
+  // SAMPAI TUJUAN -> HAPUS ICON TUJUAN & LANJUT BERIKUTNYA
+  // ======================================================
+
+  const handleArriveDestination = async (booking: any) => {
+    const dests = parseDestinationCoords(booking.tujuan_coords)
+    const currentIdx = getCurrentDestIndex(booking, dests.length)
+    const nextIdx = currentIdx + 1
+    const isLastDest = nextIdx >= dests.length
+
+    setUpdatingTrip(true)
+
+    const patch: Record<string, any> = isLastDest
+      ? { status: 'selesai', trip_status: 'selesai' }
+      : { current_destination_index: nextIdx }
+
+    const { data, error } = await supabase
+      .from('bookings')
+      .update(patch)
+      .eq('id', booking.id)
+      .select()
+      .maybeSingle()
+
+    setUpdatingTrip(false)
+
+    if (error && !error.message.includes('current_destination_index')) {
+      alert(`Gagal update tujuan: ${error.message}`)
+      return
+    }
+
+    const updated = {
+      ...booking,
+      ...(data || {}),
+      ...patch
+    }
+
+    setBookings((prev) =>
+      prev.map((b) => (b.id === booking.id ? updated : b))
+    )
+
+    if (isLastDest) {
+      setLocationMessage('Semua lokasi tujuan telah selesai.')
+      if (activeTrip?.id === booking.id) {
+        stopTracking()
+      }
+      return
+    }
+
+    if (activeTrip?.id === booking.id) {
+      setActiveTrip(updated)
+      setLocationMessage(
+        `Tujuan ${currentIdx + 1} selesai & dihapus. Navigasi pindah ke Tujuan ${nextIdx + 1}.`
+      )
+    }
+
+    if (lastLocation && dests[nextIdx]) {
+      const gmapsUrl = buildGoogleMapsNavUrl(
+        lastLocation,
+        dests[nextIdx],
+        dests.slice(nextIdx + 1)
       )
       window.open(gmapsUrl, '_blank', 'noopener,noreferrer')
     }
@@ -1185,6 +1289,18 @@ export default function PesananMasuk() {
     ? normalizeTripStatus(activeTrip)
     : 'menuju_jemput'
 
+  const activeDestIndex = getCurrentDestIndex(
+    activeTrip,
+    destinationPoints.length
+  )
+
+  const remainingDestinations =
+    activeTripStatus === 'sudah_jemput'
+      ? destinationPoints.slice(activeDestIndex)
+      : destinationPoints
+
+  const currentTargetDest = destinationPoints[activeDestIndex]
+
   const activeNavUrl =
     lastLocation && validPickup
       ? activeTripStatus === 'menuju_jemput'
@@ -1192,16 +1308,13 @@ export default function PesananMasuk() {
             lat: pickupLat,
             lng: pickupLng
           })
-        : validDestinations
+        : currentTargetDest
           ? buildGoogleMapsNavUrl(
               lastLocation,
-              destinationPoints[0],
-              destinationPoints.slice(1)
+              currentTargetDest,
+              destinationPoints.slice(activeDestIndex + 1)
             )
-          : buildGoogleMapsNavUrl(lastLocation, {
-              lat: pickupLat,
-              lng: pickupLng
-            })
+          : null
       : null
 
   // ======================================================
@@ -1247,7 +1360,11 @@ export default function PesananMasuk() {
 
             {tracking && (
               <p className="text-xs text-green-700 font-bold mt-2">
-                ● Pelacakan sedang berjalan ({activeTripStatus})
+                ● Pelacakan sedang berjalan ({activeTripStatus}
+                {activeTripStatus === 'sudah_jemput' && destinationPoints.length > 0
+                  ? ` • Tujuan ${activeDestIndex + 1}/${destinationPoints.length}`
+                  : ''}
+                )
               </p>
             )}
           </div>
@@ -1266,7 +1383,9 @@ export default function PesananMasuk() {
                 <p className="text-sm text-blue-100 mt-1">
                   {activeTripStatus === 'menuju_jemput'
                     ? 'Peta menampilkan rute Driver menuju Customer dan rute Customer melalui semua titik tujuan secara berurutan.'
-                    : 'Customer sudah dijemput. Navigasi aktif dialihkan menuju titik tujuan.'}
+                    : currentTargetDest
+                      ? `Customer sudah dijemput. Navigasi aktif ke Tujuan ${activeDestIndex + 1} dari ${destinationPoints.length} (${currentTargetDest.nama || 'Tujuan'}).`
+                      : 'Semua tujuan selesai.'}
                 </p>
               </div>
 
@@ -1291,6 +1410,18 @@ export default function PesananMasuk() {
                     {updatingTrip
                       ? 'Menyimpan...'
                       : 'Konfirmasi Sudah Jemput'}
+                  </button>
+                )}
+
+                {activeTripStatus === 'sudah_jemput' && destinationPoints.length > 0 && (
+                  <button
+                    onClick={() => handleArriveDestination(activeTrip)}
+                    disabled={updatingTrip}
+                    className="bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-sm px-3 py-2 rounded-lg disabled:opacity-50"
+                  >
+                    {activeDestIndex + 1 >= destinationPoints.length
+                      ? 'Sampai Tujuan Terakhir (Selesai)'
+                      : `Sampai Tujuan ${activeDestIndex + 1} → Lanjut`}
                   </button>
                 )}
               </div>
@@ -1330,8 +1461,8 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER PENJEMPUTAN */}
-                      {markerIcons?.pickup && (
+                      {/* MARKER PENJEMPUTAN (DIHILANGKAN SETELAH SUDAH JEMPUT) */}
+                      {activeTripStatus === 'menuju_jemput' && markerIcons?.pickup && (
                         <Marker
                           position={[
                             pickupLat,
@@ -1341,23 +1472,23 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER TUJUAN BERNOMOR */}
+                      {/* MARKER TUJUAN BERNOMOR (YANG SUDAH DILEWATI DIHAPUS) */}
                       {validDestinations &&
                         markerIcons?.destination &&
-                        destinationPoints.map((point, index) => (
+                        remainingDestinations.map((point, index) => (
                           <Marker
-                            key={`destination-${point.urutan}-${index}`}
+                            key={`remaining-dest-${point.urutan}-${index}`}
                             position={[
                               point.lat,
                               point.lng
                             ]}
                             icon={markerIcons.destination(
-                              point.urutan
+                              activeDestIndex + index + 1
                             )}
                           />
                         ))}
 
-                      {/* RUTE DRIVER KE PENJEMPUTAN / TUJUAN */}
+                      {/* RUTE DRIVER KE PENJEMPUTAN / TUJUAN AKTIF */}
                       {routingReady && (
                         <DriverRouting
                           driverLat={lastLocation.latitude}
@@ -1366,15 +1497,17 @@ export default function PesananMasuk() {
                           pickupLng={pickupLng}
                           tripStatus={activeTripStatus}
                           destinations={destinationPoints}
+                          activeDestIndex={activeDestIndex}
                         />
                       )}
 
-                      {/* RUTE PENJEMPUTAN KE SEMUA TUJUAN */}
+                      {/* RUTE PENJEMPUTAN KE SEMUA TUJUAN / SISA TUJUAN */}
                       {routingReady && validDestinations && (
                         <CustomerTripRouting
                           pickupLat={pickupLat}
                           pickupLng={pickupLng}
-                          destinations={destinationPoints}
+                          destinations={remainingDestinations}
+                          showPickup={activeTripStatus === 'menuju_jemput'}
                         />
                       )}
 
@@ -1404,13 +1537,15 @@ export default function PesananMasuk() {
                       🚗 Posisi Driver
                     </span>
 
-                    <span className="flex items-center gap-1">
-                      📍 Penjemputan Customer
-                    </span>
+                    {activeTripStatus === 'menuju_jemput' && (
+                      <span className="flex items-center gap-1">
+                        📍 Penjemputan Customer
+                      </span>
+                    )}
 
                     <span className="flex items-center gap-1">
                       <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-green-600 text-white text-xs font-bold">
-                        1
+                        {activeDestIndex + 1}
                       </span>
                       Titik tujuan bernomor
                     </span>
@@ -1424,7 +1559,7 @@ export default function PesananMasuk() {
                     <p className="text-gray-600 mt-1">
                       {activeTripStatus === 'menuju_jemput'
                         ? 'Garis biru menunjukkan jalur dari posisi GPS Driver menuju lokasi penjemputan Customer.'
-                        : 'Garis hijau solid menunjukkan jalur navigasi aktif Driver menuju titik tujuan.'}
+                        : `Garis hijau solid menunjukkan jalur navigasi aktif Driver menuju Tujuan ${activeDestIndex + 1}.`}
                     </p>
 
                     <p className="font-bold text-green-700 mt-3">
@@ -1440,33 +1575,36 @@ export default function PesananMasuk() {
                         </p>
 
                         <div className="space-y-2">
-                          {destinationPoints.map((point) => (
-                            <div
-                              key={point.urutan}
-                              className="flex items-start gap-2"
-                            >
-                              <span className="inline-flex flex-shrink-0 items-center justify-center w-6 h-6 rounded-full bg-green-600 text-white text-xs font-bold">
-                                {point.urutan}
-                              </span>
+                          {remainingDestinations.map((point, idx) => {
+                            const nomor = activeDestIndex + idx + 1
+                            return (
+                              <div
+                                key={`${point.urutan}-${idx}`}
+                                className="flex items-start gap-2"
+                              >
+                                <span className="inline-flex flex-shrink-0 items-center justify-center w-6 h-6 rounded-full bg-green-600 text-white text-xs font-bold">
+                                  {nomor}
+                                </span>
 
-                              <div>
-                                <p className="font-semibold text-gray-800">
-                                  {point.nama ||
-                                    `Tujuan ${point.urutan}`}
-                                </p>
+                                <div>
+                                  <p className="font-semibold text-gray-800">
+                                    {point.nama ||
+                                      `Tujuan ${nomor}`}
+                                  </p>
 
-                                <p className="text-xs text-gray-500">
-                                  {point.lat.toFixed(6)},{' '}
-                                  {point.lng.toFixed(6)}
-                                </p>
+                                  <p className="text-xs text-gray-500">
+                                    {point.lat.toFixed(6)},{' '}
+                                    {point.lng.toFixed(6)}
+                                  </p>
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            )
+                          })}
                         </div>
 
                         <p className="mt-3">
                           Garis hijau putus-putus menunjukkan
-                          rute dari penjemputan menuju setiap tujuan
+                          rute menuju setiap tujuan yang tersisa
                           sesuai nomor urutnya.
                         </p>
                       </div>
@@ -1525,6 +1663,7 @@ export default function PesananMasuk() {
               const bookingDestinations =
                 parseDestinationCoords(b.tujuan_coords)
               const tripStatus = normalizeTripStatus(b)
+              const destIdx = getCurrentDestIndex(b, bookingDestinations.length)
 
               return (
                 <div
@@ -1669,7 +1808,7 @@ export default function PesananMasuk() {
                           {tripStatus === 'menuju_jemput'
                             ? 'Menuju Jemput'
                             : tripStatus === 'sudah_jemput'
-                              ? 'Sudah Jemput'
+                              ? `Tujuan ${Math.min(destIdx + 1, bookingDestinations.length)}/${bookingDestinations.length}`
                               : 'Selesai'}
                         </span>
                       )}
@@ -1719,7 +1858,7 @@ export default function PesananMasuk() {
                       </>
                     )}
 
-                    {/* PELACAKAN GPS & KONFIRMASI JEMPUT */}
+                    {/* PELACAKAN GPS & KONFIRMASI JEMPUT / TUJUAN */}
                     {b.status === 'diterima' && (
                       <div className="w-full md:w-auto flex flex-col gap-2">
 
@@ -1749,6 +1888,18 @@ export default function PesananMasuk() {
                             {updatingTrip
                               ? 'Menyimpan...'
                               : '✓ Konfirmasi Sudah Jemput'}
+                          </button>
+                        )}
+
+                        {tripStatus === 'sudah_jemput' && bookingDestinations.length > 0 && (
+                          <button
+                            onClick={() => handleArriveDestination(b)}
+                            disabled={updatingTrip}
+                            className="w-full bg-emerald-600 text-white px-4 py-2 rounded font-bold hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {destIdx + 1 >= bookingDestinations.length
+                              ? '✓ Selesai Tujuan Terakhir'
+                              : `✓ Sampai Tujuan ${destIdx + 1}`}
                           </button>
                         )}
 
