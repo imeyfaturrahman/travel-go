@@ -48,6 +48,13 @@ function normalizeTripStatus(booking: any): TripStatus {
   return 'menuju_jemput'
 }
 
+function getCurrentDestIndex(booking: any, totalDestinations: number): number {
+  if (totalDestinations <= 0) return 0
+  const raw = Number(booking?.current_destination_index ?? 0)
+  if (!Number.isFinite(raw) || raw < 0) return 0
+  return Math.min(Math.floor(raw), totalDestinations - 1)
+}
+
 function parseDestinationCoords(raw: any): RoutePoint[] {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
@@ -59,13 +66,17 @@ function parseDestinationCoords(raw: any): RoutePoint[] {
 
     return list
       .map((d: any, i: number) => ({
-        urutan: Number.isFinite(Number(d?.urutan)) ? Number(d.urutan) : i + 1,
+        urutan:
+          Number.isFinite(Number(d?.urutan)) && Number(d?.urutan) > 0
+            ? Number(d.urutan)
+            : i + 1,
         lat: Number(d?.lat ?? d?.latitude),
         lng: Number(d?.lng ?? d?.longitude),
-        nama: typeof d?.nama === 'string' && d.nama.trim() ? d.nama.trim() : `Tujuan ${i + 1}`
+        nama: typeof d?.nama === 'string' && d.nama.trim() ? d.nama.trim() : `Tujuan ${i + 1}`,
+        originalIndex: i
       }))
       .filter(
-        (d: RoutePoint) =>
+        (d: any) =>
           Number.isFinite(d.lat) &&
           Number.isFinite(d.lng) &&
           d.lat >= -90 &&
@@ -73,10 +84,32 @@ function parseDestinationCoords(raw: any): RoutePoint[] {
           d.lng >= -180 &&
           d.lng <= 180
       )
-      .sort((a, b) => (a.urutan || 0) - (b.urutan || 0))
+      .sort(
+        (a: any, b: any) =>
+          (a.urutan || 0) - (b.urutan || 0) || a.originalIndex - b.originalIndex
+      )
+      .map(({ originalIndex, ...point }: any) => point)
   } catch {
     return []
   }
+}
+
+function calculateDistance(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+) {
+  const R = 6371000
+  const toRad = (v: number) => (v * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLng = toRad(lng2 - lng1)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) ** 2
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
 function buildGoogleMapsUrl(
@@ -136,31 +169,30 @@ function LocationIconMarker({
   const locationIcon = useMemo(() => {
     const L = require('leaflet')
     const isPickup = type === 'pickup'
-    const color = isPickup ? '#16a34a' : '#dc2626'
+    const color = isPickup ? '#dc2626' : '#16a34a'
 
     const symbol = isPickup
-      ? `
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="white" xmlns="http://www.w3.org/2000/svg">
-          <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/>
-          <path d="M4 21c.5-4.1 3.5-6.5 8-6.5s7.5 2.4 8 6.5H4Z"/>
-        </svg>
-      `
+      ? '📍'
       : `<span style="color:white;font-size:17px;font-weight:900;line-height:1;">${Number(number) || 1}</span>`
 
-    const html = `
-      <div style="width:42px;height:50px;position:relative;display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));">
-        <div style="width:38px;height:38px;background:${color};border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
-          <div style="transform:rotate(45deg);display:flex;align-items:center;justify-content:center;width:100%;height:100%;">${symbol}</div>
+    const html = isPickup
+      ? `
+        <div style="width:42px;height:42px;background:${color};border:3px solid white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:21px;box-shadow:0 2px 8px rgba(0,0,0,.4);">${symbol}</div>
+      `
+      : `
+        <div style="width:42px;height:50px;position:relative;display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35));">
+          <div style="width:38px;height:38px;background:${color};border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
+            <div style="transform:rotate(45deg);display:flex;align-items:center;justify-content:center;width:100%;height:100%;">${symbol}</div>
+          </div>
+          <div style="position:absolute;bottom:0;width:7px;height:7px;background:${color};border-radius:50%;border:1px solid white;"></div>
         </div>
-        <div style="position:absolute;bottom:0;width:7px;height:7px;background:${color};border-radius:50%;border:1px solid white;"></div>
-      </div>
-    `
+      `
 
     return L.divIcon({
       html,
       className: '',
-      iconSize: [42, 50],
-      iconAnchor: [21, 50]
+      iconSize: isPickup ? [42, 42] : [42, 50],
+      iconAnchor: isPickup ? [21, 21] : [21, 50]
     })
   }, [type, number])
 
@@ -176,21 +208,216 @@ function DriverCarMarker({
 }) {
   const driverIcon = useMemo(() => {
     const L = require('leaflet')
-    const safeTitle = avatarUrl ? escapeHtml(avatarUrl) : ''
+    const safeTitle = avatarUrl ? escapeHtml(avatarUrl) : 'Driver'
 
     const html = `
-      <div title="${safeTitle}" style="width:50px;height:50px;border-radius:50%;border:3px solid white;box-shadow:0 2px 10px rgba(0,0,0,.45);background:#2563eb;display:flex;align-items:center;justify-content:center;color:white;font-size:26px;">🚗</div>
+      <div title="${safeTitle}" style="width:46px;height:46px;border-radius:50%;border:3px solid white;box-shadow:0 2px 10px rgba(0,0,0,.45);background:#2563eb;display:flex;align-items:center;justify-content:center;color:white;font-size:24px;">🚗</div>
     `
 
     return L.divIcon({
       html,
       className: '',
-      iconSize: [50, 50],
-      iconAnchor: [25, 25]
+      iconSize: [46, 46],
+      iconAnchor: [23, 23]
     })
   }, [avatarUrl])
 
   return <Marker position={position} icon={driverIcon} />
+}
+
+function DriverRouting({
+  driverLat,
+  driverLng,
+  pickupLat,
+  pickupLng,
+  tripStatus = 'menuju_jemput',
+  destinations = [],
+  activeDestIndex = 0
+}: {
+  driverLat: number
+  driverLng: number
+  pickupLat: number
+  pickupLng: number
+  tripStatus?: TripStatus
+  destinations?: RoutePoint[]
+  activeDestIndex?: number
+}) {
+  const map = useMap()
+  const routingRef = useRef<any>(null)
+  const lastRoutePointRef = useRef<{ latitude: number; longitude: number } | null>(null)
+  const lastRouteUpdateRef = useRef(0)
+  const lastStatusRef = useRef<TripStatus>(tripStatus)
+  const lastDestIndexRef = useRef<number>(activeDestIndex)
+
+  const activeTarget: { lat: number; lng: number } =
+    tripStatus === 'sudah_jemput' && destinations[activeDestIndex]
+      ? {
+          lat: destinations[activeDestIndex].lat,
+          lng: destinations[activeDestIndex].lng
+        }
+      : { lat: pickupLat, lng: pickupLng }
+
+  const targetKey = `${tripStatus}:${activeDestIndex}:${activeTarget.lat},${activeTarget.lng}`
+
+  useEffect(() => {
+    const L = (window as any).L
+    if (!L?.Routing) return
+
+    try {
+      const control = L.Routing.control({
+        waypoints: [
+          L.latLng(driverLat, driverLng),
+          L.latLng(activeTarget.lat, activeTarget.lng)
+        ],
+        routeWhileDragging: false,
+        addWaypoints: false,
+        draggableWaypoints: false,
+        fitSelectedRoutes: false,
+        show: false,
+        collapsible: true,
+        createMarker: () => false,
+        lineOptions: {
+          styles: [
+            {
+              color: tripStatus === 'sudah_jemput' ? '#16a34a' : '#2563eb',
+              weight: 6,
+              opacity: 0.9
+            }
+          ]
+        }
+      }).addTo(map)
+
+      routingRef.current = control
+      lastRoutePointRef.current = { latitude: driverLat, longitude: driverLng }
+      lastRouteUpdateRef.current = Date.now()
+      lastStatusRef.current = tripStatus
+      lastDestIndexRef.current = activeDestIndex
+    } catch (error) {
+      console.error('Gagal membuat rute Driver:', error)
+    }
+
+    return () => {
+      if (routingRef.current) {
+        try {
+          map.removeControl(routingRef.current)
+        } catch {
+          // abaikan cleanup error
+        }
+        routingRef.current = null
+      }
+    }
+  }, [map, pickupLat, pickupLng, tripStatus, targetKey])
+
+  useEffect(() => {
+    if (!routingRef.current || !lastRoutePointRef.current) return
+
+    const statusChanged =
+      lastStatusRef.current !== tripStatus ||
+      lastDestIndexRef.current !== activeDestIndex
+
+    const distance = calculateDistance(
+      lastRoutePointRef.current.latitude,
+      lastRoutePointRef.current.longitude,
+      driverLat,
+      driverLng
+    )
+    const elapsed = Date.now() - lastRouteUpdateRef.current
+
+    if (statusChanged || (distance >= 100 && elapsed >= 20000)) {
+      try {
+        const L = (window as any).L
+        routingRef.current.setWaypoints([
+          L.latLng(driverLat, driverLng),
+          L.latLng(activeTarget.lat, activeTarget.lng)
+        ])
+        lastRoutePointRef.current = { latitude: driverLat, longitude: driverLng }
+        lastRouteUpdateRef.current = Date.now()
+        lastStatusRef.current = tripStatus
+        lastDestIndexRef.current = activeDestIndex
+      } catch (error) {
+        console.error('Gagal memperbarui rute Driver:', error)
+      }
+    }
+  }, [driverLat, driverLng, pickupLat, pickupLng, tripStatus, targetKey])
+
+  return null
+}
+
+function CustomerTripRouting({
+  pickupLat,
+  pickupLng,
+  destinations,
+  showPickup = true
+}: {
+  pickupLat: number
+  pickupLng: number
+  destinations: RoutePoint[]
+  showPickup?: boolean
+}) {
+  const map = useMap()
+  const routingRef = useRef<any>(null)
+
+  const destinationKey = destinations
+    .map((point) => `${point.urutan}:${point.lat},${point.lng}`)
+    .join(';')
+
+  useEffect(() => {
+    const L = (window as any).L
+    if (!L?.Routing || destinations.length === 0) return
+
+    try {
+      const orderedDestinations = [...destinations].sort(
+        (a, b) => (a.urutan || 0) - (b.urutan || 0)
+      )
+
+      const waypoints = showPickup
+        ? [
+            L.latLng(pickupLat, pickupLng),
+            ...orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
+          ]
+        : orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
+
+      if (waypoints.length < 2) return
+
+      const control = L.Routing.control({
+        waypoints,
+        routeWhileDragging: false,
+        addWaypoints: false,
+        draggableWaypoints: false,
+        fitSelectedRoutes: false,
+        show: false,
+        collapsible: true,
+        createMarker: () => false,
+        lineOptions: {
+          styles: [
+            {
+              color: '#16a34a',
+              weight: 6,
+              opacity: 0.85,
+              dashArray: '10, 8'
+            }
+          ]
+        }
+      }).addTo(map)
+
+      routingRef.current = control
+    } catch (error) {
+      console.error('Gagal membuat rute perjalanan Customer:', error)
+    }
+
+    return () => {
+      if (routingRef.current) {
+        try {
+          map.removeControl(routingRef.current)
+        } catch {
+          // abaikan cleanup error
+        }
+        routingRef.current = null
+      }
+    }
+  }, [map, pickupLat, pickupLng, destinationKey, showPickup])
+
+  return null
 }
 
 function RoutingMachine({
@@ -222,16 +449,12 @@ function RoutingMachine({
     if (live && lastRouteRef.current) {
       const previous = lastRouteRef.current
       const firstPoint = points[0]
-      const R = 6371000
-      const toRad = (v: number) => (v * Math.PI) / 180
-      const dLat = toRad(firstPoint.lat - previous.lat)
-      const dLng = toRad(firstPoint.lng - previous.lng)
-      const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(previous.lat)) *
-          Math.cos(toRad(firstPoint.lat)) *
-          Math.sin(dLng / 2) ** 2
-      const distance = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+      const distance = calculateDistance(
+        previous.lat,
+        previous.lng,
+        firstPoint.lat,
+        firstPoint.lng
+      )
       const elapsed = Date.now() - previous.time
 
       if (distance < 100 && elapsed < 20000) return
@@ -466,15 +689,30 @@ function LacakPesananContent() {
     [booking]
   )
 
+  const activeDestIndex = useMemo(
+    () => getCurrentDestIndex(booking, destinations.length),
+    [booking, destinations.length]
+  )
+
+  const remainingDestinations = useMemo(
+    () =>
+      tripStatus === 'sudah_jemput'
+        ? destinations.slice(activeDestIndex)
+        : destinations,
+    [tripStatus, destinations, activeDestIndex]
+  )
+
+  const currentTargetDest = destinations[activeDestIndex]
+
   const activeDriverRoute = useMemo(() => {
     if (!driverLoc) return []
     if (tripStatus === 'menuju_jemput') {
       if (!pickup) return []
       return [driverLoc, pickup]
     }
-    if (destinations.length === 0) return []
-    return [driverLoc, ...destinations]
-  }, [driverLoc, tripStatus, pickup, destinations])
+    if (!currentTargetDest) return []
+    return [driverLoc, currentTargetDest]
+  }, [driverLoc, tripStatus, pickup, currentTargetDest])
 
   const pickupToDestinationRoute = useMemo(() => {
     if (!pickup || destinations.length === 0) return []
@@ -486,8 +724,8 @@ function LacakPesananContent() {
       if (!driverLoc || !pickup) return null
       return buildGoogleMapsUrl(driverLoc, pickup)
     }
-    return buildAlphabeticalDestinationsMapsUrl(destinations, driverLoc)
-  }, [driverLoc, tripStatus, pickup, destinations])
+    return buildAlphabeticalDestinationsMapsUrl(remainingDestinations, driverLoc)
+  }, [driverLoc, tripStatus, pickup, remainingDestinations])
 
   const mapCenter: [number, number] = driverLoc
     ? [driverLoc.lat, driverLoc.lng]
@@ -514,24 +752,16 @@ function LacakPesananContent() {
 
       <div className="absolute top-16 left-4 right-4 z-[1000] bg-white p-3 rounded-lg shadow-md max-w-sm">
         <div className="flex items-center gap-3">
-          {driverPhoto ? (
-            <img
-              src={driverPhoto}
-              alt="Foto Driver"
-              className="w-12 h-12 rounded-full object-cover border shadow-sm"
-            />
-          ) : (
-            <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center text-xl">
-              🚗
-            </div>
-          )}
+          <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center text-xl shadow-sm">
+            🚗
+          </div>
           <div>
             <p className="font-bold text-sm">Pelacakan Driver</p>
             <p className="text-xs font-semibold text-blue-700">
               {tripStatus === 'menuju_jemput'
                 ? '🚗 Menuju Lokasi Jemput'
                 : tripStatus === 'sudah_jemput'
-                  ? '🛣️ Sudah Jemput (Menuju Tujuan)'
+                  ? `🛣️ Sudah Jemput (Tujuan ${activeDestIndex + 1}/${destinations.length})`
                   : '🏁 Selesai'}
             </p>
           </div>
@@ -565,11 +795,15 @@ function LacakPesananContent() {
 
         <div className="border-t mt-3 pt-3 space-y-2 text-xs">
           <div className="flex items-center gap-2">
-            <span className="w-7 h-1.5 rounded bg-blue-500" />
+            <span
+              className={`w-7 h-1.5 rounded ${
+                tripStatus === 'sudah_jemput' ? 'bg-green-600' : 'bg-blue-500'
+              }`}
+            />
             <span>
               {tripStatus === 'menuju_jemput'
                 ? 'Rute Aktif: Driver → Lokasi Jemput'
-                : 'Rute Aktif: Driver → Tujuan'}
+                : `Rute Aktif: Driver → Tujuan ${activeDestIndex + 1}`}
             </span>
           </div>
           {tripStatus === 'menuju_jemput' && pickupToDestinationRoute.length >= 2 && (
@@ -593,41 +827,57 @@ function LacakPesananContent() {
             attribution="&copy; OpenStreetMap contributors"
           />
 
-          {routingReady && activeDriverRoute.length >= 2 && (
-            <RoutingMachine
-              points={activeDriverRoute}
-              color="#2563eb"
-              live={true}
-            />
+          {routingReady && pickup && driverLoc ? (
+            <>
+              <DriverRouting
+                driverLat={driverLoc.lat}
+                driverLng={driverLoc.lng}
+                pickupLat={pickup.lat}
+                pickupLng={pickup.lng}
+                tripStatus={tripStatus}
+                destinations={destinations}
+                activeDestIndex={activeDestIndex}
+              />
+
+              {destinations.length > 0 && (
+                <CustomerTripRouting
+                  pickupLat={pickup.lat}
+                  pickupLng={pickup.lng}
+                  destinations={remainingDestinations}
+                  showPickup={tripStatus === 'menuju_jemput'}
+                />
+              )}
+            </>
+          ) : (
+            routingReady &&
+            activeDriverRoute.length >= 2 && (
+              <RoutingMachine
+                points={activeDriverRoute}
+                color="#2563eb"
+                live={true}
+              />
+            )
           )}
 
-          {routingReady &&
-            tripStatus === 'menuju_jemput' &&
-            pickupToDestinationRoute.length >= 2 && (
-              <RoutingMachine
-                points={pickupToDestinationRoute}
-                color="#16a34a"
-                dashArray="8, 8"
-                live={false}
-              />
-            )}
-
-          {pickup && (
+          {tripStatus === 'menuju_jemput' && pickup && (
             <LocationIconMarker position={[pickup.lat, pickup.lng]} type="pickup" />
           )}
 
-          {destinations.map((d: RoutePoint, i: number) => (
+          {remainingDestinations.map((d: RoutePoint, i: number) => (
             <LocationIconMarker
-              key={`destination-${i}`}
+              key={`destination-${d.urutan}-${i}`}
               position={[d.lat, d.lng]}
               type="destination"
-              number={d.urutan || i + 1}
+              number={activeDestIndex + i + 1}
             />
           ))}
 
           {driverLoc && (
             <>
-              <DriverCarMarker position={[driverLoc.lat, driverLoc.lng]} avatarUrl={driverPhoto} />
+              <DriverCarMarker
+                position={[driverLoc.lat, driverLoc.lng]}
+                avatarUrl={driverPhoto}
+              />
               <FollowDriver driverLoc={driverLoc} />
             </>
           )}
