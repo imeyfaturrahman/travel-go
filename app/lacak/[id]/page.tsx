@@ -50,9 +50,14 @@ function normalizeTripStatus(booking: any): TripStatus {
 
 function getCurrentDestIndex(booking: any, totalDestinations: number): number {
   if (totalDestinations <= 0) return 0
-  const raw = Number(booking?.current_destination_index ?? 0)
-  if (!Number.isFinite(raw) || raw < 0) return 0
-  return Math.min(Math.floor(raw), totalDestinations - 1)
+  const raw =
+    booking?.current_destination_index ??
+    booking?.destination_index ??
+    booking?.tujuan_index ??
+    0
+  const num = Number(raw)
+  if (!Number.isFinite(num) || num < 0) return 0
+  return Math.min(Math.floor(num), totalDestinations - 1)
 }
 
 function parseDestinationCoords(raw: any): RoutePoint[] {
@@ -239,19 +244,22 @@ function DriverRouting({
   const lastStatusRef = useRef<TripStatus>(tripStatus)
   const lastDestIndexRef = useRef<number>(activeDestIndex)
 
-  const activeTarget: { lat: number; lng: number } =
-    tripStatus === 'sudah_jemput' && destinations[activeDestIndex]
-      ? {
-          lat: destinations[activeDestIndex].lat,
-          lng: destinations[activeDestIndex].lng
-        }
-      : { lat: pickupLat, lng: pickupLng }
+  const activeTarget: { lat: number; lng: number } | null = useMemo(() => {
+    if (tripStatus === 'selesai') return null
+    if (tripStatus === 'sudah_jemput') {
+      const target = destinations[activeDestIndex]
+      return target ? { lat: target.lat, lng: target.lng } : null
+    }
+    return { lat: pickupLat, lng: pickupLng }
+  }, [tripStatus, destinations, activeDestIndex, pickupLat, pickupLng])
 
-  const targetKey = `${tripStatus}:${activeDestIndex}:${activeTarget.lat},${activeTarget.lng}`
+  const targetKey = activeTarget
+    ? `${tripStatus}:${activeDestIndex}:${activeTarget.lat},${activeTarget.lng}`
+    : `selesai:${activeDestIndex}`
 
   useEffect(() => {
     const L = (window as any).L
-    if (!L?.Routing) return
+    if (!L?.Routing || !activeTarget) return
 
     try {
       const control = L.Routing.control({
@@ -296,10 +304,10 @@ function DriverRouting({
         routingRef.current = null
       }
     }
-  }, [map, pickupLat, pickupLng, tripStatus, targetKey])
+  }, [map, tripStatus, targetKey])
 
   useEffect(() => {
-    if (!routingRef.current || !lastRoutePointRef.current) return
+    if (!routingRef.current || !lastRoutePointRef.current || !activeTarget) return
 
     const statusChanged =
       lastStatusRef.current !== tripStatus ||
@@ -328,7 +336,7 @@ function DriverRouting({
         console.error('Gagal memperbarui rute Driver:', error)
       }
     }
-  }, [driverLat, driverLng, pickupLat, pickupLng, tripStatus, targetKey])
+  }, [driverLat, driverLng, tripStatus, targetKey, activeTarget])
 
   return null
 }
@@ -688,14 +696,17 @@ function LacakPesananContent() {
     () =>
       tripStatus === 'sudah_jemput'
         ? destinations.slice(activeDestIndex)
-        : destinations,
+        : tripStatus === 'selesai'
+          ? []
+          : destinations,
     [tripStatus, destinations, activeDestIndex]
   )
 
-  const currentTargetDest = destinations[activeDestIndex]
+  const currentTargetDest =
+    tripStatus === 'selesai' ? undefined : destinations[activeDestIndex]
 
   const activeDriverRoute = useMemo(() => {
-    if (!driverLoc) return []
+    if (!driverLoc || tripStatus === 'selesai') return []
     if (tripStatus === 'menuju_jemput') {
       if (!pickup) return []
       return [driverLoc, pickup]
@@ -710,9 +721,10 @@ function LacakPesananContent() {
   }, [pickup, destinations])
 
   const gmapsUrl = useMemo(() => {
-    if (!driverLoc || !pickup) return null
+    if (!driverLoc || tripStatus === 'selesai') return null
     const origin = { latitude: driverLoc.lat, longitude: driverLoc.lng }
     if (tripStatus === 'menuju_jemput') {
+      if (!pickup) return null
       return buildGoogleMapsNavUrl(origin, pickup)
     }
     if (!currentTargetDest) return null
@@ -757,7 +769,9 @@ function LacakPesananContent() {
               {tripStatus === 'menuju_jemput'
                 ? '🚗 Menuju Lokasi Jemput'
                 : tripStatus === 'sudah_jemput'
-                  ? `🛣️ Sudah Jemput (Tujuan ${activeDestIndex + 1}/${destinations.length})`
+                  ? `🛣️ Menuju Tujuan ${activeDestIndex + 1}/${destinations.length}${
+                      currentTargetDest?.nama ? ` (${currentTargetDest.nama})` : ''
+                    }`
                   : '🏁 Selesai'}
             </p>
           </div>
@@ -799,13 +813,15 @@ function LacakPesananContent() {
             <span>
               {tripStatus === 'menuju_jemput'
                 ? 'Rute Aktif: Driver → Lokasi Jemput'
-                : `Rute Aktif: Driver → Tujuan ${activeDestIndex + 1}`}
+                : tripStatus === 'sudah_jemput'
+                  ? `Rute Aktif: Driver → Tujuan ${activeDestIndex + 1}`
+                  : 'Perjalanan Selesai'}
             </span>
           </div>
           {tripStatus === 'menuju_jemput' && pickupToDestinationRoute.length >= 2 && (
             <div className="flex items-center gap-2">
               <span className="w-7 h-1.5 rounded bg-green-600" />
-              <span>Preview: Lokasi Jemput → Tujuan</span>
+              <span>Preview: Lokasi Jemput → Tujuan 1 → Seterusnya</span>
             </div>
           )}
         </div>
@@ -823,7 +839,7 @@ function LacakPesananContent() {
             attribution="&copy; OpenStreetMap contributors"
           />
 
-          {routingReady && pickup && driverLoc ? (
+          {routingReady && pickup && driverLoc && tripStatus !== 'selesai' ? (
             <>
               <DriverRouting
                 driverLat={driverLoc.lat}
@@ -864,7 +880,11 @@ function LacakPesananContent() {
               key={`destination-${d.urutan}-${i}`}
               position={[d.lat, d.lng]}
               type="destination"
-              number={activeDestIndex + i + 1}
+              number={
+                tripStatus === 'sudah_jemput'
+                  ? activeDestIndex + i + 1
+                  : d.urutan || i + 1
+              }
             />
           ))}
 
