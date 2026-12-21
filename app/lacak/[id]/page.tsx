@@ -721,20 +721,29 @@ function LacakPesananContent() {
   }, [pickup, destinations])
 
   const gmapsUrl = useMemo(() => {
-    if (!driverLoc || tripStatus === 'selesai') return null
-    const origin = { latitude: driverLoc.lat, longitude: driverLoc.lng }
-    if (tripStatus === 'menuju_jemput') {
-      if (!pickup) return null
-      return buildGoogleMapsNavUrl(origin, pickup)
-    }
-    if (!currentTargetDest) return null
-    return buildGoogleMapsNavUrl(
-      origin,
-      currentTargetDest,
-      destinations.slice(activeDestIndex + 1)
-    )
-  }, [driverLoc, tripStatus, pickup, currentTargetDest, destinations, activeDestIndex])
+    if (tripStatus === 'selesai') return null
 
+    if (tripStatus === 'menuju_jemput') {
+      if (!driverLoc || !pickup) return null
+      return buildGoogleMapsNavUrl(driverLoc, pickup)
+    }
+
+    if (remainingDestinations.length === 0) return null
+    if (remainingDestinations.length === 1) {
+      if (!driverLoc) return null
+      return buildGoogleMapsNavUrl(driverLoc, remainingDestinations[0])
+    }
+
+    // PASTIKAN:
+    // origin      = Tujuan 1 -> tampil sebagai A
+    // waypoints   = Tujuan 2 -> tampil sebagai B
+    // destination = Tujuan 3 -> tampil sebagai C
+    const first = remainingDestinations[0]
+    const last = remainingDestinations[remainingDestinations.length - 1]
+    const middle = remainingDestinations.slice(1, -1)
+    return buildGoogleMapsNavUrl(first, last, middle)
+  }, [driverLoc, tripStatus, pickup, remainingDestinations])
+  
   const mapCenter: [number, number] = driverLoc
     ? [driverLoc.lat, driverLoc.lng]
     : pickup
