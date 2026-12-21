@@ -52,6 +52,55 @@ function getCurrentDestIndex(booking: any, totalDestinations: number): number {
   return Math.min(Math.floor(raw), totalDestinations - 1)
 }
 
+function formatBookingDate(dateStr?: string | null): string {
+  if (!dateStr) return '-'
+  const parts = String(dateStr).split('-').map(Number)
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    const dt = new Date(parts[0], parts[1] - 1, parts[2])
+    return dt.toLocaleDateString('id-ID', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    })
+  }
+  const parsed = new Date(dateStr)
+  return Number.isNaN(parsed.getTime())
+    ? String(dateStr)
+    : parsed.toLocaleDateString('id-ID')
+}
+
+function formatPickupTimeLabel(booking: any): string {
+  const jam = booking?.jam_jemput ? String(booking.jam_jemput).slice(0, 5) : ''
+  const jamSelesai = booking?.jam_selesai ? String(booking.jam_selesai).slice(0, 5) : ''
+  if (jam && jamSelesai) return `${jam} – ${jamSelesai} WIB/WITA`
+  if (jam) return `${jam}`
+  return '-'
+}
+
+function formatPickupLocationLabel(booking: any): string {
+  const teks =
+    typeof booking?.lokasi_jemput === 'string' && booking.lokasi_jemput.trim()
+      ? booking.lokasi_jemput.trim()
+      : ''
+  const lat = Number(booking?.lokasi_jemput_lat)
+  const lng = Number(booking?.lokasi_jemput_lng)
+  const hasCoords =
+    booking?.lokasi_jemput_lat !== null &&
+    booking?.lokasi_jemput_lat !== undefined &&
+    booking?.lokasi_jemput_lng !== null &&
+    booking?.lokasi_jemput_lng !== undefined &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng)
+
+  if (teks && hasCoords) {
+    return `${teks} (${lat.toFixed(6)}, ${lng.toFixed(6)})`
+  }
+  if (teks) return teks
+  if (hasCoords) return `${lat.toFixed(6)}, ${lng.toFixed(6)}`
+  return 'Belum dicantumkan'
+}
+
 function buildGoogleMapsNavUrl(
   origin: { latitude: number; longitude: number },
   dest: { lat: number; lng: number },
@@ -453,7 +502,6 @@ export default function PesananMasuk() {
   const watchRef = useRef<number | null>(null)
   const router = useRouter()
 
-  // Mencegah beberapa proses fetch berjalan bersamaan
   const fetchingRef = useRef(false)
   const fetchAgainRef = useRef(false)
   const mountedRef = useRef(true)
@@ -720,7 +768,6 @@ export default function PesananMasuk() {
 
   // ======================================================
   // REALTIME PESANAN DAN CHAT
-  // TIDAK PERLU REFRESH HALAMAN
   // ======================================================
 
   useEffect(() => {
@@ -749,14 +796,9 @@ export default function PesananMasuk() {
 
       const driverId = session.user.id
 
-      // Ambil data awal
       await fetchBookings()
 
       if (!active) return
-
-      // ================================================
-      // REALTIME CHAT
-      // ================================================
 
       chatChannel = supabase
         .channel(`driver-chat-${driverId}`)
@@ -781,11 +823,6 @@ export default function PesananMasuk() {
         .subscribe((status: string) => {
           console.log('Realtime Chat:', status)
         })
-
-      // ================================================
-      // REALTIME BOOKING
-      // MEMANTAU VERIFIKASI ADMIN
-      // ================================================
 
       bookingChannel = supabase
         .channel(`driver-bookings-${driverId}`)
@@ -1274,10 +1311,6 @@ export default function PesananMasuk() {
     pickupLng >= -180 &&
     pickupLng <= 180
 
-  // ======================================================
-  // KOORDINAT TUJUAN CUSTOMER
-  // ======================================================
-
   const destinationPoints: DestinationPoint[] =
     activeTrip
       ? parseDestinationCoords(activeTrip.tujuan_coords)
@@ -1387,6 +1420,10 @@ export default function PesananMasuk() {
                       ? `Customer sudah dijemput. Navigasi aktif ke Tujuan ${activeDestIndex + 1} dari ${destinationPoints.length} (${currentTargetDest.nama || 'Tujuan'}).`
                       : 'Semua tujuan selesai.'}
                 </p>
+
+                <p className="text-xs text-blue-50 mt-1.5">
+                  📍 Jemput: <strong>{formatPickupLocationLabel(activeTrip)}</strong> • 🕒 Jam: <strong>{formatPickupTimeLabel(activeTrip)}</strong>
+                </p>
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -1450,7 +1487,6 @@ export default function PesananMasuk() {
                         attribution="&copy; OpenStreetMap contributors"
                       />
 
-                      {/* MARKER DRIVER */}
                       {markerIcons?.driver && (
                         <Marker
                           position={[
@@ -1461,7 +1497,6 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER PENJEMPUTAN (DIHILANGKAN SETELAH SUDAH JEMPUT) */}
                       {activeTripStatus === 'menuju_jemput' && markerIcons?.pickup && (
                         <Marker
                           position={[
@@ -1472,7 +1507,6 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* MARKER TUJUAN BERNOMOR (YANG SUDAH DILEWATI DIHAPUS) */}
                       {validDestinations &&
                         markerIcons?.destination &&
                         remainingDestinations.map((point, index) => (
@@ -1488,7 +1522,6 @@ export default function PesananMasuk() {
                           />
                         ))}
 
-                      {/* RUTE DRIVER KE PENJEMPUTAN / TUJUAN AKTIF */}
                       {routingReady && (
                         <DriverRouting
                           driverLat={lastLocation.latitude}
@@ -1501,7 +1534,6 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* RUTE PENJEMPUTAN KE SEMUA TUJUAN / SISA TUJUAN */}
                       {routingReady && validDestinations && (
                         <CustomerTripRouting
                           pickupLat={pickupLat}
@@ -1511,7 +1543,6 @@ export default function PesananMasuk() {
                         />
                       )}
 
-                      {/* IKUTI POSISI DRIVER */}
                       <FollowDriver
                         latitude={lastLocation.latitude}
                         longitude={lastLocation.longitude}
@@ -1569,9 +1600,12 @@ export default function PesananMasuk() {
                     {validDestinations ? (
                       <div className="text-gray-600 mt-1">
                         <p className="mb-2">
-                          Titik penjemputan:
-                          {' '}
-                          {pickupLat.toFixed(6)}, {pickupLng.toFixed(6)}
+                          Titik penjemputan:{' '}
+                          <strong>{formatPickupLocationLabel(activeTrip)}</strong>
+                          <br />
+                          <span className="text-xs text-gray-500">
+                            Waktu jemput: {formatBookingDate(activeTrip.tanggal_mulai)} • {formatPickupTimeLabel(activeTrip)}
+                          </span>
                         </p>
 
                         <div className="space-y-2">
@@ -1680,11 +1714,22 @@ export default function PesananMasuk() {
                     </p>
 
                     <p className="text-sm text-gray-500 mb-1">
-                      Tanggal:{' '}
-                      {new Date(
-                        b.tanggal_mulai
-                      ).toLocaleDateString('id-ID')}
-                      {' '}({b.durasi_hari} hari)
+                      Titik Jemput:{' '}
+                      <span className="font-semibold text-black">
+                        {formatPickupLocationLabel(b)}
+                      </span>
+                    </p>
+
+                    <p className="text-sm text-gray-500 mb-1">
+                      Tanggal &amp; Jam:{' '}
+                      <span className="font-semibold text-black">
+                        {formatBookingDate(b.tanggal_mulai)}
+                      </span>{' '}
+                      •{' '}
+                      <span className="font-semibold text-blue-700">
+                        {formatPickupTimeLabel(b)}
+                      </span>{' '}
+                      ({b.durasi_hari} hari{b.total_jam ? `, ${b.total_jam} jam` : ''})
                     </p>
 
                     {/* STATUS DAN DAFTAR KOORDINAT TUJUAN */}
