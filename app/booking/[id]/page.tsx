@@ -366,7 +366,6 @@ function FormBookingContent() {
       }
     }
 
-    // Langsung isi otomatis ke form sesuai tipe peta
     applyDraftToForm(lat, lng, placeName, mapType, mapTargetIndex)
   }
 
@@ -489,6 +488,7 @@ function FormBookingContent() {
     let cancelled = false
     let map: any = null
     let marker: any = null
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null
 
     const initializeMap = async () => {
       try {
@@ -580,6 +580,10 @@ function FormBookingContent() {
           if (!cancelled && map) map.invalidateSize()
         })
 
+        resizeTimer = setTimeout(() => {
+          if (!cancelled && map) map.invalidateSize()
+        }, 180)
+
         setMapLoading(false)
       } catch (error) {
         console.error('Gagal memuat peta:', error)
@@ -592,6 +596,7 @@ function FormBookingContent() {
 
     return () => {
       cancelled = true
+      if (resizeTimer) clearTimeout(resizeTimer)
       if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
       if (map) map.remove()
       leafletMapRef.current = null
@@ -719,7 +724,6 @@ function FormBookingContent() {
         endDate = getLocalDateString(end)
       }
 
-      // Termasuk tanggal mulai dan tanggal selesai.
       return dateString >= startDate && dateString <= endDate
     })
   }
@@ -734,7 +738,6 @@ function FormBookingContent() {
   if (minDate) {
     const startDate = new Date(`${minDate}T00:00:00`)
 
-    // Menyediakan pilihan tanggal sampai 365 hari ke depan.
     for (let i = 0; i <= 365; i++) {
       const candidate = new Date(startDate)
       candidate.setDate(startDate.getDate() + i)
@@ -848,8 +851,6 @@ function FormBookingContent() {
         `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
       )
     } else {
-      // Jam untuk tanggal lain tidak dibatasi oleh jam hari ini.
-      // Benturan booking diperiksa melalui checkAvailability().
       setMinTime('')
     }
   }, [tanggalMulai])
@@ -932,7 +933,6 @@ function FormBookingContent() {
       return false
     }
 
-    // Tanggal mulai yang sudah terpakai tidak boleh dipilih.
     if (isDateBooked(tanggalMulai)) return false
 
     const newBookingCooldownEnd = new Date(
@@ -952,9 +952,6 @@ function FormBookingContent() {
         existingEnd.getTime() + 8 * 60 * 60 * 1000
       )
 
-      // Booking baru tidak boleh masuk ke jadwal lama
-      // atau masa jeda 8 jam setelah booking lama.
-      // Jeda booking baru juga harus selesai sebelum jadwal berikutnya.
       const bentrok =
         startBooking < existingCooldownEnd &&
         newBookingCooldownEnd > existingStart
@@ -1052,7 +1049,6 @@ function FormBookingContent() {
       return alert('Lengkapi tanggal dan jam penjemputan terlebih dahulu.')
     }
 
-    // Validasi ulang tanggal mulai dan benturan sebelum insert.
     if (isDateBooked(tanggalMulai)) {
       return alert(
         'Tanggal yang dipilih sudah memiliki booking. Silakan pilih tanggal lain.'
@@ -1521,17 +1517,17 @@ function FormBookingContent() {
 
           {/* MODAL PETA + PENCARIAN LOKASI */}
           {showPickupMap && (
-            <div className="fixed inset-0 z-[9999] bg-black/60 flex items-center justify-center p-3 md:p-6">
-              <div className="bg-white w-full max-w-3xl rounded-2xl shadow-2xl overflow-hidden">
-                <div className="p-4 border-b flex items-center justify-between">
+            <div className="fixed inset-0 z-[9999] bg-black/65 flex items-center justify-center p-2 sm:p-4">
+              <div className="bg-white text-gray-900 w-full max-w-3xl max-h-[92dvh] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+                <div className="px-4 py-3 border-b border-gray-200 bg-white flex items-start justify-between gap-3 shrink-0">
                   <div>
-                    <h2 className="font-bold text-lg">
+                    <h2 className="font-bold text-base sm:text-lg text-gray-900">
                       {mapType === 'pickup'
                         ? 'Pilih Titik Penjemputan'
                         : `Pilih Titik Tujuan ${mapTargetIndex + 1}`}
                     </h2>
 
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-gray-700 mt-0.5">
                       Ketik nama lokasi untuk memilih otomatis, atau ketuk peta
                       dan geser pin untuk memilih titik yang tepat.
                     </p>
@@ -1540,23 +1536,23 @@ function FormBookingContent() {
                   <button
                     type="button"
                     onClick={() => setShowPickupMap(false)}
-                    className="text-gray-500 text-2xl font-bold px-2"
+                    aria-label="Tutup peta"
+                    className="text-gray-700 hover:text-gray-950 text-2xl leading-none font-bold px-2 py-1 shrink-0"
                   >
                     ×
                   </button>
                 </div>
 
-                <div className="p-3">
-                  <div className="bg-blue-50 text-blue-800 p-3 rounded-lg text-xs mb-3">
+                <div className="p-3 sm:p-4 overflow-y-auto flex-1 flex flex-col gap-3 min-h-0">
+                  <div className="bg-blue-50 border border-blue-200 text-blue-950 p-2.5 rounded-lg text-xs shrink-0">
                     📍 {mapType === 'pickup'
                       ? 'Pilih lokasi rumah, hotel, bandara, terminal, atau titik penjemputan.'
                       : `Pilih lokasi untuk titik tujuan nomor ${mapTargetIndex + 1}.`}
-                    {' '}GPS hanya digunakan untuk mengarahkan peta ke lokasi Customer.
-                    Titik yang disimpan adalah lokasi yang dipilih secara manual.
+                    {' '}GPS hanya membantu mengarahkan peta; titik yang disimpan adalah lokasi pilihan Anda.
                   </div>
 
                   {/* KOLOM CARI LOKASI OTOMATIS */}
-                  <div className="relative mb-3">
+                  <div className="relative shrink-0">
                     <input
                       type="text"
                       value={searchQuery}
@@ -1569,7 +1565,7 @@ function FormBookingContent() {
                           ? 'Ketik nama tempat / alamat penjemputan...'
                           : `Ketik nama tempat / alamat Titik Tujuan ${mapTargetIndex + 1}...`
                       }
-                      className="w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-200"
+                      className="w-full border border-gray-300 bg-white text-gray-900 placeholder:text-gray-500 rounded-xl px-3 py-2.5 pr-9 text-sm outline-none focus:ring-2 focus:ring-blue-500"
                     />
                     {searchQuery && (
                       <button
@@ -1579,16 +1575,16 @@ function FormBookingContent() {
                           setSearchResults([])
                           setShowSearchDropdown(false)
                         }}
-                        className="absolute right-3 top-2.5 text-xs text-gray-400 hover:text-black"
+                        className="absolute right-3 top-2.5 text-xs text-gray-600 hover:text-gray-950"
                       >
                         ✕
                       </button>
                     )}
 
                     {showSearchDropdown && (searchLoading || searchResults.length > 0) && (
-                      <div className="absolute z-[1000] mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y">
+                      <div className="absolute z-[1000] mt-1 w-full bg-white border border-gray-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y">
                         {searchLoading ? (
-                          <div className="p-3 text-xs text-gray-500">Mencari lokasi...</div>
+                          <div className="p-3 text-xs text-gray-600">Mencari lokasi...</div>
                         ) : (
                           searchResults.map(item => (
                             <button
@@ -1600,7 +1596,7 @@ function FormBookingContent() {
                               <p className="font-semibold text-gray-900">
                                 {formatShortPlaceName(item)}
                               </p>
-                              <p className="text-gray-500 line-clamp-1 mt-0.5">
+                              <p className="text-gray-600 line-clamp-1 mt-0.5">
                                 {item.display_name}
                               </p>
                             </button>
@@ -1612,67 +1608,59 @@ function FormBookingContent() {
 
                   <div
                     ref={mapContainerRef}
-                    className="w-full rounded-xl border border-gray-300"
-                    style={{ height: '420px', minHeight: '300px', zIndex: 1 }}
+                    className="w-full h-[240px] sm:h-[320px] md:h-[350px] shrink-0 rounded-xl border border-gray-300 overflow-hidden"
+                    style={{ zIndex: 1 }}
                   />
 
                   {mapLoading && (
-                    <p className="text-center text-sm text-blue-600 mt-3">
+                    <p className="text-center text-sm font-medium text-blue-700 shrink-0">
                       Memuat peta...
                     </p>
                   )}
 
-                  {mapDraftLatitude !== null && mapDraftLongitude !== null && (
-                    <div className="mt-3 bg-gray-50 border rounded-lg p-3 text-xs">
-                      <strong className="text-green-700">Titik yang dipilih:</strong>
+                  {mapDraftLatitude !== null && mapDraftLongitude !== null ? (
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs text-gray-800 shrink-0">
+                      <strong className="text-green-800">Titik yang dipilih:</strong>
 
                       {mapDraftPlaceName && (
-                        <div className="mt-1 font-medium text-gray-800">
+                        <div className="mt-1 font-semibold text-gray-900">
                           {mapDraftPlaceName}
                         </div>
                       )}
 
-                      <div className="mt-1">
-                        Latitude: {mapDraftLatitude.toFixed(8)}
-                        <br />
-                        Longitude: {mapDraftLongitude.toFixed(8)}
+                      <div className="mt-1 text-gray-700">
+                        Latitude: {mapDraftLatitude.toFixed(8)} | Longitude: {mapDraftLongitude.toFixed(8)}
                       </div>
-
-                      <p className="text-gray-500 mt-2">
-                        Geser pin atau ketuk lokasi lain jika posisi belum tepat.
-                      </p>
                     </div>
-                  )}
-
-                  {mapDraftLatitude === null && mapDraftLongitude === null && (
-                    <p className="text-xs text-orange-600 mt-3">
+                  ) : (
+                    <p className="text-xs text-orange-800 bg-orange-50 border border-orange-200 rounded-lg p-2.5 shrink-0">
                       GPS belum tersedia dan belum ada titik dipilih. Ketuk lokasi
                       pada peta untuk memasang pin secara manual.
                     </p>
                   )}
+                </div>
 
-                  <div className="grid grid-cols-2 gap-3 mt-4">
-                    <button
-                      type="button"
-                      onClick={() => setShowPickupMap(false)}
-                      className="py-3 rounded-xl border border-gray-300 font-bold text-gray-600"
-                    >
-                      Batal
-                    </button>
+                <div className="px-4 py-3 border-t border-gray-200 bg-white grid grid-cols-2 gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowPickupMap(false)}
+                    className="py-3 rounded-xl border border-gray-300 bg-white font-bold text-gray-800 hover:bg-gray-100"
+                  >
+                    Batal
+                  </button>
 
-                    <button
-                      type="button"
-                      onClick={confirmMapLocation}
-                      disabled={
-                        mapLoading ||
-                        mapDraftLatitude === null ||
-                        mapDraftLongitude === null
-                      }
-                      className="py-3 rounded-xl bg-green-600 text-white font-bold hover:bg-green-700 disabled:bg-gray-400"
-                    >
-                      ✓ Gunakan Lokasi Ini
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={confirmMapLocation}
+                    disabled={
+                      mapLoading ||
+                      mapDraftLatitude === null ||
+                      mapDraftLongitude === null
+                    }
+                    className="py-3 rounded-xl bg-green-600 text-white font-bold hover:bg-green-700 disabled:bg-gray-400"
+                  >
+                    ✓ Gunakan Lokasi Ini
+                  </button>
                 </div>
               </div>
             </div>
