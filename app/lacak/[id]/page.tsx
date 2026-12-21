@@ -23,6 +23,11 @@ const Marker = dynamic(
   { ssr: false }
 )
 
+const Polyline = dynamic(
+  () => import('react-leaflet').then((mod) => mod.Polyline),
+  { ssr: false }
+)
+
 interface DriverLocationPayload {
   driver_id?: string
   latitude?: number | string
@@ -223,19 +228,19 @@ function DriverCarMarker({
 function DriverRouting({
   driverLat,
   driverLng,
-  pickupLat,
-  pickupLng,
+  pickup,
   tripStatus = 'menuju_jemput',
   destinations = [],
-  activeDestIndex = 0
+  activeDestIndex = 0,
+  onRouteError
 }: {
   driverLat: number
   driverLng: number
-  pickupLat: number
-  pickupLng: number
+  pickup: RoutePoint | null
   tripStatus?: TripStatus
   destinations?: RoutePoint[]
   activeDestIndex?: number
+  onRouteError?: () => void
 }) {
   const map = useMap()
   const routingRef = useRef<any>(null)
@@ -244,17 +249,16 @@ function DriverRouting({
   const lastStatusRef = useRef<TripStatus>(tripStatus)
   const lastDestIndexRef = useRef<number>(activeDestIndex)
 
-  const activeTarget: { lat: number; lng: number } | null = useMemo(() => {
+  const activeTarget: RoutePoint | null = useMemo(() => {
     if (tripStatus === 'selesai') return null
     if (tripStatus === 'sudah_jemput') {
-      const target = destinations[activeDestIndex]
-      return target ? { lat: target.lat, lng: target.lng } : null
+      return destinations[activeDestIndex] || destinations[0] || null
     }
-    return { lat: pickupLat, lng: pickupLng }
-  }, [tripStatus, destinations, activeDestIndex, pickupLat, pickupLng])
+    return pickup
+  }, [tripStatus, destinations, activeDestIndex, pickup])
 
   const targetKey = activeTarget
-    ? `${tripStatus}:${activeDestIndex}:${activeTarget.lat},${activeTarget.lng}`
+    ? `${tripStatus}:${activeDestIndex}:${activeTarget.lat.toFixed(6)},${activeTarget.lng.toFixed(6)}`
     : `selesai:${activeDestIndex}`
 
   useEffect(() => {
@@ -279,19 +283,26 @@ function DriverRouting({
             {
               color: tripStatus === 'sudah_jemput' ? '#16a34a' : '#2563eb',
               weight: 6,
-              opacity: 0.9
+              opacity: 0.92
             }
           ]
         }
-      }).addTo(map)
+      })
 
+      control.on('routingerror', () => {
+        onRouteError?.()
+      })
+
+      control.addTo(map)
       routingRef.current = control
+
       lastRoutePointRef.current = { latitude: driverLat, longitude: driverLng }
       lastRouteUpdateRef.current = Date.now()
       lastStatusRef.current = tripStatus
       lastDestIndexRef.current = activeDestIndex
     } catch (error) {
       console.error('Gagal membuat rute Driver:', error)
+      onRouteError?.()
     }
 
     return () => {
@@ -304,7 +315,7 @@ function DriverRouting({
         routingRef.current = null
       }
     }
-  }, [map, tripStatus, targetKey])
+  }, [map, tripStatus, targetKey, onRouteError])
 
   useEffect(() => {
     if (!routingRef.current || !lastRoutePointRef.current || !activeTarget) return
@@ -342,13 +353,11 @@ function DriverRouting({
 }
 
 function CustomerTripRouting({
-  pickupLat,
-  pickupLng,
+  pickup,
   destinations,
   showPickup = true
 }: {
-  pickupLat: number
-  pickupLng: number
+  pickup: RoutePoint | null
   destinations: RoutePoint[]
   showPickup?: boolean
 }) {
@@ -368,12 +377,13 @@ function CustomerTripRouting({
         (a, b) => (a.urutan || 0) - (b.urutan || 0)
       )
 
-      const waypoints = showPickup
-        ? [
-            L.latLng(pickupLat, pickupLng),
-            ...orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
-          ]
-        : orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
+      const waypoints =
+        showPickup && pickup
+          ? [
+              L.latLng(pickup.lat, pickup.lng),
+              ...orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
+            ]
+          : orderedDestinations.map((point) => L.latLng(point.lat, point.lng))
 
       if (waypoints.length < 2) return
 
@@ -413,85 +423,7 @@ function CustomerTripRouting({
         routingRef.current = null
       }
     }
-  }, [map, pickupLat, pickupLng, destinationKey, showPickup])
-
-  return null
-}
-
-function RoutingMachine({
-  points,
-  color,
-  dashArray,
-  live = false
-}: {
-  points: RoutePoint[]
-  color: string
-  dashArray?: string
-  live?: boolean
-}) {
-  const map = useMap()
-  const routingControlRef = useRef<any>(null)
-  const lastRouteRef = useRef<{ lat: number; lng: number; time: number } | null>(null)
-
-  const pointsKey = points
-    .map((p) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`)
-    .join('|')
-
-  useEffect(() => {
-    if (!map || points.length < 2) return
-    const L = (window as any).L
-    if (!L?.Routing) return
-
-    const waypoints = points.map((p) => L.latLng(p.lat, p.lng))
-
-    if (live && lastRouteRef.current) {
-      const previous = lastRouteRef.current
-      const firstPoint = points[0]
-      const distance = calculateDistance(
-        previous.lat,
-        previous.lng,
-        firstPoint.lat,
-        firstPoint.lng
-      )
-      const elapsed = Date.now() - previous.time
-
-      if (distance < 100 && elapsed < 20000) return
-    }
-
-    if (!routingControlRef.current) {
-      routingControlRef.current = L.Routing.control({
-        waypoints,
-        routeWhileDragging: false,
-        addWaypoints: false,
-        draggableWaypoints: false,
-        fitSelectedRoutes: false,
-        show: false,
-        createMarker: () => false,
-        lineOptions: {
-          styles: [{ color, weight: 6, opacity: 0.88, dashArray }]
-        }
-      }).addTo(map)
-    } else {
-      routingControlRef.current.setWaypoints(waypoints)
-    }
-
-    if (live) {
-      lastRouteRef.current = { lat: points[0].lat, lng: points[0].lng, time: Date.now() }
-    }
-  }, [map, pointsKey, color, dashArray, live])
-
-  useEffect(() => {
-    return () => {
-      if (routingControlRef.current) {
-        try {
-          map.removeControl(routingControlRef.current)
-        } catch {
-          // abaikan cleanup error
-        }
-        routingControlRef.current = null
-      }
-    }
-  }, [map])
+  }, [map, pickup?.lat, pickup?.lng, destinationKey, showPickup])
 
   return null
 }
@@ -519,6 +451,7 @@ function LacakPesananContent() {
   const [loading, setLoading] = useState(true)
   const [isClient, setIsClient] = useState(false)
   const [routingReady, setRoutingReady] = useState(false)
+  const [showFallbackLine, setShowFallbackLine] = useState(false)
   const [locationMessage, setLocationMessage] = useState('Menunggu lokasi Driver...')
   const [lastUpdated, setLastUpdated] = useState<string | null>(null)
 
@@ -536,6 +469,7 @@ function LacakPesananContent() {
     } catch (error) {
       console.error('Gagal memuat Routing Machine:', error)
       setRoutingReady(false)
+      setShowFallbackLine(true)
     }
   }, [isClient])
 
@@ -705,20 +639,15 @@ function LacakPesananContent() {
   const currentTargetDest =
     tripStatus === 'selesai' ? undefined : destinations[activeDestIndex]
 
-  const activeDriverRoute = useMemo(() => {
-    if (!driverLoc || tripStatus === 'selesai') return []
+  const driverToTargetMapsUrl = useMemo(() => {
+    if (!driverLoc || tripStatus === 'selesai') return null
     if (tripStatus === 'menuju_jemput') {
-      if (!pickup) return []
-      return [driverLoc, pickup]
+      if (!pickup) return null
+      return buildGoogleMapsNavUrl(driverLoc, pickup)
     }
-    if (!currentTargetDest) return []
-    return [driverLoc, currentTargetDest]
+    if (!currentTargetDest) return null
+    return buildGoogleMapsNavUrl(driverLoc, currentTargetDest)
   }, [driverLoc, tripStatus, pickup, currentTargetDest])
-
-  const pickupToDestinationRoute = useMemo(() => {
-    if (!pickup || destinations.length === 0) return []
-    return [pickup, ...destinations]
-  }, [pickup, destinations])
 
   const gmapsUrl = useMemo(() => {
     if (tripStatus === 'selesai') return null
@@ -746,6 +675,17 @@ function LacakPesananContent() {
     : pickup
       ? [pickup.lat, pickup.lng]
       : [-8.65, 115.216]
+
+  const fallbackDriverLine: [number, number][] | null = useMemo(() => {
+    if (!driverLoc || tripStatus === 'selesai') return null
+    const target =
+      tripStatus === 'sudah_jemput' ? currentTargetDest : pickup
+    if (!target) return null
+    return [
+      [driverLoc.lat, driverLoc.lng],
+      [target.lat, target.lng]
+    ]
+  }, [driverLoc, tripStatus, currentTargetDest, pickup])
 
   if (loading) {
     return <div className="p-10 text-center">Memuat peta dan lokasi Driver...</div>
@@ -804,7 +744,19 @@ function LacakPesananContent() {
               rel="noopener noreferrer"
               className="mt-2 inline-block w-full text-center bg-blue-600 text-white text-xs font-semibold py-2 rounded-lg"
             >
-              Buka Google Maps
+              {tripStatus === 'sudah_jemput' && remainingDestinations.length > 1
+                ? 'Buka Rute Tujuan (A, B, C) di Google Maps'
+                : 'Buka Rute di Google Maps'}
+            </a>
+          )}
+          {tripStatus === 'sudah_jemput' && driverToTargetMapsUrl && (
+            <a
+              href={driverToTargetMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1.5 inline-block w-full text-center bg-emerald-600 text-white text-xs font-semibold py-2 rounded-lg"
+            >
+              Navigasi Driver → Tujuan {activeDestIndex + 1}
             </a>
           )}
         </div>
@@ -824,7 +776,7 @@ function LacakPesananContent() {
                   : 'Perjalanan Selesai'}
             </span>
           </div>
-          {tripStatus === 'menuju_jemput' && pickupToDestinationRoute.length >= 2 && (
+          {tripStatus === 'menuju_jemput' && pickup && destinations.length > 0 && (
             <div className="flex items-center gap-2">
               <span className="w-7 h-1.5 rounded bg-green-600" />
               <span>Preview: Lokasi Jemput → Tujuan 1 → Seterusnya</span>
@@ -845,36 +797,35 @@ function LacakPesananContent() {
             attribution="&copy; OpenStreetMap contributors"
           />
 
-          {routingReady && pickup && driverLoc && tripStatus !== 'selesai' ? (
-            <>
-              <DriverRouting
-                driverLat={driverLoc.lat}
-                driverLng={driverLoc.lng}
-                pickupLat={pickup.lat}
-                pickupLng={pickup.lng}
-                tripStatus={tripStatus}
-                destinations={destinations}
-                activeDestIndex={activeDestIndex}
-              />
+          {routingReady && driverLoc && tripStatus !== 'selesai' && (
+            <DriverRouting
+              driverLat={driverLoc.lat}
+              driverLng={driverLoc.lng}
+              pickup={pickup}
+              tripStatus={tripStatus}
+              destinations={destinations}
+              activeDestIndex={activeDestIndex}
+              onRouteError={() => setShowFallbackLine(true)}
+            />
+          )}
 
-              {destinations.length > 0 && (
-                <CustomerTripRouting
-                  pickupLat={pickup.lat}
-                  pickupLng={pickup.lng}
-                  destinations={remainingDestinations}
-                  showPickup={tripStatus === 'menuju_jemput'}
-                />
-              )}
-            </>
-          ) : (
-            routingReady &&
-            activeDriverRoute.length >= 2 && (
-              <RoutingMachine
-                points={activeDriverRoute}
-                color="#2563eb"
-                live={true}
-              />
-            )
+          {routingReady && destinations.length > 0 && tripStatus !== 'selesai' && (
+            <CustomerTripRouting
+              pickup={pickup}
+              destinations={remainingDestinations}
+              showPickup={tripStatus === 'menuju_jemput'}
+            />
+          )}
+
+          {showFallbackLine && fallbackDriverLine && (
+            <Polyline
+              positions={fallbackDriverLine}
+              pathOptions={{
+                color: tripStatus === 'sudah_jemput' ? '#16a34a' : '#2563eb',
+                weight: 4,
+                dashArray: '6, 8'
+              }}
+            />
           )}
 
           {tripStatus === 'menuju_jemput' && pickup && (
