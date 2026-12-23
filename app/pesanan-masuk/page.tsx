@@ -627,7 +627,7 @@ export default function PesananMasuk() {
   // ======================================================
 
   const getAdminFee = () => {
-    const feeIDR = 15000
+    const feeIDR = 2500
 
     const rates = {
       IDR: 1,

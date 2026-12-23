@@ -1,4 +1,3 @@
-
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
@@ -8,10 +7,12 @@ import { useRouter } from 'next/navigation'
 export default function AdminPage() {
   const [drivers, setDrivers] = useState<any[]>([])
   const [bookings, setBookings] = useState<any[]>([])
+  const [allBookings, setAllBookings] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [verifyingDriver, setVerifyingDriver] = useState<string | null>(null)
   const [verifyingPayment, setVerifyingPayment] = useState<string | null>(null)
+  const [updatingBooking, setUpdatingBooking] = useState<string | null>(null)
 
   const router = useRouter()
 
@@ -55,9 +56,28 @@ export default function AdminPage() {
       return
     }
 
-    console.log('DATA PEMBAYARAN DP:', data)
-
     setBookings(data || [])
+  }, [])
+
+  // =====================================================
+  // FUNGSI AMBIL SEMUA PESANAN CUSTOMER
+  // =====================================================
+  const fetchAllBookings = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('bookings')
+      .select(`
+        *,
+        driver_profiles(nama_lengkap),
+        driver_cars(nama_mobil)
+      `)
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      console.error('GAGAL MENGAMBIL SEMUA PESANAN:', error.message)
+      return
+    }
+
+    setAllBookings(data || [])
   }, [])
 
   // =====================================================
@@ -68,7 +88,8 @@ export default function AdminPage() {
 
     await Promise.all([
       fetchDrivers(),
-      fetchBookings()
+      fetchBookings(),
+      fetchAllBookings()
     ])
 
     setRefreshing(false)
@@ -79,7 +100,8 @@ export default function AdminPage() {
   // =====================================================
   useEffect(() => {
     let active = true
-    let channel: ReturnType<typeof supabase.channel> | null = null
+    let bookingChannel: ReturnType<typeof supabase.channel> | null = null
+    let driverChannel: ReturnType<typeof supabase.channel> | null = null
 
     const checkAdmin = async () => {
       const {
@@ -102,7 +124,8 @@ export default function AdminPage() {
 
       await Promise.all([
         fetchDrivers(),
-        fetchBookings()
+        fetchBookings(),
+        fetchAllBookings()
       ])
 
       if (!active) return
@@ -110,7 +133,7 @@ export default function AdminPage() {
       setLoading(false)
 
       // REALTIME: DETEKSI PERUBAHAN DATA BOOKING
-      channel = supabase
+      bookingChannel = supabase
         .channel('admin-bookings-realtime')
         .on(
           'postgres_changes',
@@ -121,7 +144,24 @@ export default function AdminPage() {
           },
           async () => {
             console.log('Ada perubahan data booking. Memuat ulang...')
-            await fetchBookings()
+            await Promise.all([fetchBookings(), fetchAllBookings()])
+          }
+        )
+        .subscribe()
+
+      // REALTIME: DETEKSI DRIVER BARU / PERUBAHAN DRIVER
+      driverChannel = supabase
+        .channel('admin-drivers-realtime')
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'driver_profiles'
+          },
+          async () => {
+            console.log('Ada perubahan data driver. Memuat ulang...')
+            await fetchDrivers()
           }
         )
         .subscribe()
@@ -132,11 +172,10 @@ export default function AdminPage() {
     return () => {
       active = false
 
-      if (channel) {
-        supabase.removeChannel(channel)
-      }
+      if (bookingChannel) supabase.removeChannel(bookingChannel)
+      if (driverChannel) supabase.removeChannel(driverChannel)
     }
-  }, [router, fetchDrivers, fetchBookings])
+  }, [router, fetchDrivers, fetchBookings, fetchAllBookings])
 
   // =====================================================
   // FUNGSI VERIFIKASI DRIVER
@@ -243,7 +282,7 @@ export default function AdminPage() {
         prev.filter(booking => booking.id !== bookingId)
       )
 
-      await fetchBookings()
+      await Promise.all([fetchBookings(), fetchAllBookings()])
 
     } catch (err: any) {
       console.error('KESALAHAN PEMBAYARAN:', err)
@@ -252,6 +291,86 @@ export default function AdminPage() {
     } finally {
       setVerifyingPayment(null)
     }
+  }
+
+  // =====================================================
+  // FUNGSI UBAH STATUS PESANAN (TERIMA / TOLAK)
+  // =====================================================
+  const handleUpdateBookingStatus = async (
+    bookingId: string,
+    newStatus: 'diterima' | 'ditolak' | 'pending'
+  ) => {
+    if (updatingBooking) return
+
+    const konfirmasi = window.confirm(
+      `Yakin ingin mengubah status pesanan menjadi "${newStatus}"?`
+    )
+    if (!konfirmasi) return
+
+    setUpdatingBooking(bookingId)
+
+    try {
+      const { data, error } = await supabase
+        .from('bookings')
+        .update({ status: newStatus })
+        .eq('id', bookingId)
+        .select('id, status')
+        .maybeSingle()
+
+      if (error) {
+        console.error('ERROR UBAH STATUS PESANAN:', error)
+        alert('Gagal mengubah status pesanan: ' + error.message)
+        return
+      }
+
+      if (!data) {
+        alert('Status pesanan tidak berubah. Periksa kebijakan RLS.')
+        await fetchAllBookings()
+        return
+      }
+
+      alert(`Status pesanan berhasil diubah menjadi "${newStatus}".`)
+      await Promise.all([fetchBookings(), fetchAllBookings()])
+
+    } catch (err: any) {
+      console.error('KESALAHAN UBAH STATUS:', err)
+      alert('Terjadi kesalahan: ' + err.message)
+    } finally {
+      setUpdatingBooking(null)
+    }
+  }
+
+  // =====================================================
+  // HELPER BADGE STATUS
+  // =====================================================
+  const renderStatusBadge = (status: string) => {
+    const s = (status || '').toLowerCase()
+    let cls = 'bg-gray-100 text-gray-700'
+
+    if (s === 'pending') cls = 'bg-yellow-100 text-yellow-800'
+    if (s === 'diterima') cls = 'bg-green-100 text-green-800'
+    if (s === 'ditolak') cls = 'bg-red-100 text-red-800'
+
+    return (
+      <span className={`px-2 py-1 rounded-full text-xs font-semibold ${cls}`}>
+        {status || '-'}
+      </span>
+    )
+  }
+
+  const renderPaymentBadge = (status: string) => {
+    const s = (status || '').toLowerCase()
+    let cls = 'bg-gray-100 text-gray-700'
+
+    if (s === 'unpaid') cls = 'bg-red-100 text-red-800'
+    if (s === 'dp_paid') cls = 'bg-orange-100 text-orange-800'
+    if (s === 'paid_off') cls = 'bg-green-100 text-green-800'
+
+    return (
+      <span className={`px-2 py-1 rounded-full text-xs font-semibold ${cls}`}>
+        {status || '-'}
+      </span>
+    )
   }
 
   // =====================================================
@@ -264,6 +383,14 @@ export default function AdminPage() {
       </div>
     )
   }
+
+  // Filter pesanan diterima & ditolak
+  const acceptedBookings = allBookings.filter(
+    b => (b.status || '').toLowerCase() === 'diterima'
+  )
+  const rejectedBookings = allBookings.filter(
+    b => (b.status || '').toLowerCase() === 'ditolak'
+  )
 
   // =====================================================
   // TAMPILAN DASHBOARD ADMIN
@@ -626,6 +753,214 @@ export default function AdminPage() {
             </div>
 
           )}
+
+        </div>
+
+        {/* =====================================================
+            BAGIAN 3: SEMUA PESANAN DARI CUSTOMER
+        ===================================================== */}
+        <div>
+
+          <h2 className="text-2xl font-bold mb-4 border-b pb-2">
+            3. Semua Pesanan dari Customer
+          </h2>
+
+          <p className="text-sm text-gray-500 mb-4">
+            Total pesanan: <strong>{allBookings.length}</strong>
+          </p>
+
+          {allBookings.length === 0 ? (
+
+            <div className="bg-white p-8 rounded-xl shadow-sm border text-center text-gray-500">
+              Belum ada pesanan dari customer.
+            </div>
+
+          ) : (
+
+            <div className="grid grid-cols-1 gap-4">
+
+              {allBookings.map(b => (
+
+                <div
+                  key={b.id}
+                  className="bg-white p-6 rounded-xl shadow-sm border border-gray-100"
+                >
+
+                  <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+
+                    <div className="flex-grow space-y-1">
+
+                      <p className="text-sm text-gray-500">
+                        ID Pesanan: <strong>{b.id}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Customer ID: <strong>{b.customer_id || '-'}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Driver: <strong>{b.driver_profiles?.nama_lengkap || '-'}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Mobil: <strong>{b.driver_cars?.nama_mobil || '-'}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Tujuan: <strong>{b.tujuan || '-'}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Jadwal: <strong>{b.tanggal_mulai} {b.jam_jemput}</strong>
+                        {' → '}
+                        <strong>{b.tanggal_selesai} {b.jam_selesai}</strong>
+                      </p>
+
+                      <p className="text-sm">
+                        Total: <strong>Rp {Number(b.total_harga || 0).toLocaleString('id-ID')}</strong>
+                      </p>
+
+                      <div className="flex flex-wrap gap-2 pt-2">
+                        {renderStatusBadge(b.status)}
+                        {renderPaymentBadge(b.payment_status)}
+                      </div>
+
+                    </div>
+
+                    <div className="flex flex-col gap-2 md:w-56">
+
+                      {b.status !== 'diterima' && (
+                        <button
+                          onClick={() => handleUpdateBookingStatus(b.id, 'diterima')}
+                          disabled={updatingBooking !== null}
+                          className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-green-700 disabled:bg-gray-400"
+                        >
+                          {updatingBooking === b.id ? 'Memproses...' : '✔️ Terima'}
+                        </button>
+                      )}
+
+                      {b.status !== 'ditolak' && (
+                        <button
+                          onClick={() => handleUpdateBookingStatus(b.id, 'ditolak')}
+                          disabled={updatingBooking !== null}
+                          className="bg-red-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-red-700 disabled:bg-gray-400"
+                        >
+                          {updatingBooking === b.id ? 'Memproses...' : '✖️ Tolak'}
+                        </button>
+                      )}
+
+                      {b.status !== 'pending' && (
+                        <button
+                          onClick={() => handleUpdateBookingStatus(b.id, 'pending')}
+                          disabled={updatingBooking !== null}
+                          className="bg-gray-200 text-gray-800 px-4 py-2 rounded-lg text-sm font-bold hover:bg-gray-300 disabled:bg-gray-100"
+                        >
+                          ↺ Kembalikan ke Pending
+                        </button>
+                      )}
+
+                    </div>
+
+                  </div>
+
+                </div>
+
+              ))}
+
+            </div>
+
+          )}
+
+        </div>
+
+        {/* =====================================================
+            BAGIAN 4: PESANAN DITERIMA & DITOLAK
+        ===================================================== */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+          {/* PESANAN DITERIMA */}
+          <div>
+
+            <h2 className="text-xl font-bold mb-4 border-b pb-2 text-green-700">
+              4. Pesanan Diterima ({acceptedBookings.length})
+            </h2>
+
+            {acceptedBookings.length === 0 ? (
+              <div className="bg-white p-6 rounded-xl shadow-sm border text-center text-gray-500 text-sm">
+                Belum ada pesanan yang diterima.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {acceptedBookings.map(b => (
+                  <div
+                    key={b.id}
+                    className="bg-white p-4 rounded-xl shadow-sm border border-green-100"
+                  >
+                    <p className="text-xs text-gray-500">ID: {b.id}</p>
+                    <p className="text-sm mt-1">
+                      Driver: <strong>{b.driver_profiles?.nama_lengkap || '-'}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Tujuan: <strong>{b.tujuan || '-'}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Jadwal: <strong>{b.tanggal_mulai} {b.jam_jemput}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Total: <strong>Rp {Number(b.total_harga || 0).toLocaleString('id-ID')}</strong>
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      {renderStatusBadge(b.status)}
+                      {renderPaymentBadge(b.payment_status)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+          </div>
+
+          {/* PESANAN DITOLAK */}
+          <div>
+
+            <h2 className="text-xl font-bold mb-4 border-b pb-2 text-red-700">
+              5. Pesanan Ditolak ({rejectedBookings.length})
+            </h2>
+
+            {rejectedBookings.length === 0 ? (
+              <div className="bg-white p-6 rounded-xl shadow-sm border text-center text-gray-500 text-sm">
+                Belum ada pesanan yang ditolak.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {rejectedBookings.map(b => (
+                  <div
+                    key={b.id}
+                    className="bg-white p-4 rounded-xl shadow-sm border border-red-100"
+                  >
+                    <p className="text-xs text-gray-500">ID: {b.id}</p>
+                    <p className="text-sm mt-1">
+                      Driver: <strong>{b.driver_profiles?.nama_lengkap || '-'}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Tujuan: <strong>{b.tujuan || '-'}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Jadwal: <strong>{b.tanggal_mulai} {b.jam_jemput}</strong>
+                    </p>
+                    <p className="text-sm">
+                      Total: <strong>Rp {Number(b.total_harga || 0).toLocaleString('id-ID')}</strong>
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      {renderStatusBadge(b.status)}
+                      {renderPaymentBadge(b.payment_status)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+          </div>
 
         </div>
 

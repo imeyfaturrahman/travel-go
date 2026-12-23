@@ -888,6 +888,20 @@ export default function ProfilDriver() {
         throw error
       }
 
+      // Sinkronkan ke tabel profiles agar admin bisa memantau No HP & tipe user
+      const { error: profileSyncError } = await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          email: user.email,
+          phone: nomorHp,
+          user_type: 'driver',
+        }, { onConflict: 'id' })
+
+      if (profileSyncError) {
+        console.error('Gagal sinkron profiles:', profileSyncError.message)
+      }
+
       setPesan('Profil dan Alamat berhasil disimpan!')
     } catch (error: any) {
       alert('Gagal menyimpan profil: ' + error.message)

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 export default function Register() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [nomorHp, setNomorHp] = useState('')
   const [role, setRole] = useState('customer')
   const [pesan, setPesan] = useState('')
   const [loading, setLoading] = useState(false)
@@ -16,22 +17,45 @@ export default function Register() {
     setLoading(true)
     setPesan('')
 
-    const { error } = await supabase.auth.signUp({
+    // Normalisasi nomor HP: buang spasi, tanda hubung, dan pastikan format
+    const phoneClean = nomorHp.replace(/[\s-]/g, '')
+
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         data: {
           role: role,
+          user_type: role, // dipakai trigger profiles
+          phone: phoneClean, // dipakai trigger profiles
         }
       }
     })
 
     if (error) {
       setPesan(`Gagal: ${error.message}`)
-    } else {
-      setPesan('Berhasil daftar! Silakan cek email atau langsung login.')
-      setTimeout(() => router.push('/login'), 3000)
+      setLoading(false)
+      return
     }
+
+    // Fallback: jika trigger belum aktif, upsert manual ke profiles
+    if (data?.user) {
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .upsert({
+          id: data.user.id,
+          email: email,
+          phone: phoneClean,
+          user_type: role,
+        }, { onConflict: 'id' })
+
+      if (profileError) {
+        console.error('Gagal upsert profiles:', profileError.message)
+      }
+    }
+
+    setPesan('Berhasil daftar! Silakan cek email atau langsung login.')
+    setTimeout(() => router.push('/login'), 3000)
     setLoading(false)
   }
 
@@ -85,6 +109,18 @@ export default function Register() {
               required 
               className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition" 
               placeholder="Minimal 6 karakter" 
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Nomor HP</label>
+            <input 
+              type="tel" 
+              value={nomorHp} 
+              onChange={(e) => setNomorHp(e.target.value)} 
+              required 
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition" 
+              placeholder="081234567890" 
             />
           </div>
 

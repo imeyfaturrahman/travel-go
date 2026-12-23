@@ -1,4 +1,3 @@
-
 'use client'
 
 import { useState } from 'react'
@@ -19,17 +18,46 @@ export default function Login() {
     setLoading(true)
     setPesan('')
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data: authData, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     })
 
     if (error) {
       setPesan(`Gagal login: ${error.message}`)
-    } else {
-      router.push('/')
+      setLoading(false)
+      return
     }
 
+    // Fallback: pastikan user punya baris di profiles
+    // (berguna untuk user lama / user yang daftar sebelum trigger aktif)
+    if (authData?.user) {
+      const meta = authData.user.user_metadata || {}
+
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            id: authData.user.id,
+            email: authData.user.email,
+            user_type:
+              meta.user_type ||
+              meta.role ||
+              'customer',
+            phone:
+              meta.phone ||
+              authData.user.phone ||
+              null,
+          },
+          { onConflict: 'id' }
+        )
+
+      if (profileError) {
+        console.error('Gagal upsert profiles saat login:', profileError.message)
+      }
+    }
+
+    router.push('/')
     setLoading(false)
   }
 
