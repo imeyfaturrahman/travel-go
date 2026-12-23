@@ -684,6 +684,7 @@ export default function ProfilDriver() {
 
   // Upload dokumen KTP dan SIM.
   // File lama tidak dihapus dan tidak ditimpa.
+  // Jika upload baru gagal, URL lama tetap dipertahankan.
   const handleUploadDoc = async (
     e: React.ChangeEvent<HTMLInputElement>,
     type: 'ktp' | 'sim'
