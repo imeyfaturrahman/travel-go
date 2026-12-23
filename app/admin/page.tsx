@@ -493,7 +493,7 @@ export default function AdminPage() {
                       Dokumen:
                     </p>
 
-                    <div className="grid grid-cols-3 gap-2 mb-4">
+                    <div className="grid grid-cols-2 gap-2 mb-4">
 
                       {/* KTP */}
                       <div>
@@ -557,37 +557,6 @@ export default function AdminPage() {
 
                       </div>
 
-                      {/* STNK */}
-                      <div>
-
-                        <p className="text-xs text-gray-500 mb-1">
-                          STNK
-                        </p>
-
-                        {driver.stnk_url ? (
-
-                          <a
-                            href={driver.stnk_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <img
-                              src={driver.stnk_url}
-                              alt="Dokumen STNK"
-                              className="w-full h-20 object-cover rounded border"
-                            />
-                          </a>
-
-                        ) : (
-
-                          <p className="text-xs text-red-500">
-                            Belum ada
-                          </p>
-
-                        )}
-
-                      </div>
-
                     </div>
 
                     {/* TOMBOL VERIFIKASI DRIVER */}
@@ -598,7 +567,6 @@ export default function AdminPage() {
                         disabled={
                           !driver.ktp_url ||
                           !driver.sim_url ||
-                          !driver.stnk_url ||
                           verifyingDriver !== null
                         }
                         className="bg-green-600 text-white px-6 py-2 rounded-lg font-bold hover:bg-green-700 transition disabled:bg-gray-400 disabled:cursor-not-allowed"
@@ -610,10 +578,10 @@ export default function AdminPage() {
 
                     </div>
 
-                    {(!driver.ktp_url || !driver.sim_url || !driver.stnk_url) && (
+                    {(!driver.ktp_url || !driver.sim_url) && (
 
                       <p className="text-xs text-red-500 mt-2">
-                        Driver harus melengkapi dokumen KTP, SIM, dan STNK.
+                        Driver harus melengkapi dokumen KTP dan SIM.
                       </p>
 
                     )}
